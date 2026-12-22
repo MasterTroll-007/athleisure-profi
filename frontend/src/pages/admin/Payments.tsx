@@ -1,11 +1,14 @@
 import { useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { DollarSign, Check, X, Clock, Download, ExternalLink } from 'lucide-react'
 import { Card, Badge, Button, Spinner, Pagination } from '@/components/ui'
 import { useToast } from '@/components/ui/Toast'
 import { adminApi } from '@/services/api'
 import { formatCurrency } from '@/utils/formatters'
+
+const timeZone = 'Europe/Prague'
+const monthFormat = new Intl.DateTimeFormat('sv-SE', { timeZone, year: 'numeric', month: '2-digit' })
 
 export default function Payments() {
   const { t, i18n } = useTranslation()
@@ -17,6 +20,14 @@ export default function Payments() {
     queryFn: () => adminApi.getPayments(page, 20),
   })
 
+  const { data: summary } = useQuery({
+    queryKey: ['admin', 'payments', 'summary', page],
+    queryFn: adminApi.getPaymentSummary,
+    placeholderData: keepPreviousData,
+    gcTime: 0,
+  })
+  const monthlyTotals = new Map(summary?.map((row) => [row.month, row.paidTotal]))
+  const thisMonth = monthFormat.format(new Date())
   const paymentItems = useMemo(() => payments?.content ?? [], [payments])
 
   const getStatusBadge = (state: string) => {
@@ -60,21 +71,17 @@ export default function Payments() {
     return paymentItems.reduce(
       (acc, payment) => {
         const date = new Date(payment.createdAt)
-        const monthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
+        const monthKey = monthFormat.format(date)
         if (!acc[monthKey]) {
           acc[monthKey] = {
-            month: date.toLocaleDateString(i18n.language, { year: 'numeric', month: 'long' }),
+            month: date.toLocaleDateString(i18n.language, { timeZone, year: 'numeric', month: 'long' }),
             payments: [],
-            total: 0,
           }
         }
         acc[monthKey].payments.push(payment)
-        if (payment.state === 'PAID') {
-          acc[monthKey].total += payment.amount
-        }
         return acc
       },
-      {} as Record<string, { month: string; payments: typeof paymentItems; total: number }>
+      {} as Record<string, { month: string; payments: typeof paymentItems }>
     )
   }, [paymentItems, i18n.language])
 
@@ -119,19 +126,7 @@ export default function Payments() {
             <div>
               <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('admin.payments.thisMonth')}</p>
               <p className="text-xl font-bold text-neutral-900 dark:text-white">
-                {formatCurrency(
-                  paymentItems
-                    .filter((p) => {
-                      const now = new Date()
-                      const paymentDate = new Date(p.createdAt)
-                      return (
-                        p.state === 'PAID' &&
-                        paymentDate.getMonth() === now.getMonth() &&
-                        paymentDate.getFullYear() === now.getFullYear()
-                      )
-                    })
-                    .reduce((sum, p) => sum + p.amount, 0)
-                )}
+                {summary ? formatCurrency(monthlyTotals.get(thisMonth) ?? 0) : '—'}
               </p>
             </div>
           </div>
@@ -145,7 +140,7 @@ export default function Payments() {
             <div>
               <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('admin.payments.successfulPayments')}</p>
               <p className="text-xl font-bold text-neutral-900 dark:text-white">
-                {paymentItems.filter((p) => p.state === 'PAID').length}
+                {summary?.reduce((sum, row) => sum + row.paidCount, 0) ?? '—'}
               </p>
             </div>
           </div>
@@ -159,7 +154,7 @@ export default function Payments() {
             <div>
               <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('admin.payments.pending')}</p>
               <p className="text-xl font-bold text-neutral-900 dark:text-white">
-                {paymentItems.filter((p) => ['CREATED', 'PAYMENT_METHOD_CHOSEN'].includes(p.state)).length}
+                {summary?.reduce((sum, row) => sum + row.pendingCount, 0) ?? '—'}
               </p>
             </div>
           </div>
@@ -174,7 +169,8 @@ export default function Payments() {
       ) : sortedMonths.length > 0 ? (
         <div className="space-y-6">
           {sortedMonths.map((monthKey) => {
-            const { month, payments: monthPayments, total } = paymentsByMonth![monthKey]
+            const { month, payments: monthPayments } = paymentsByMonth[monthKey]
+            const total = monthlyTotals.get(monthKey)
 
             return (
               <div key={monthKey}>
@@ -183,7 +179,7 @@ export default function Payments() {
                     {month}
                   </h2>
                   <span className="text-sm font-medium text-green-600 dark:text-green-400">
-                    {formatCurrency(total)}
+                    {total === undefined ? '—' : formatCurrency(total)}
                   </span>
                 </div>
 
@@ -201,7 +197,7 @@ export default function Payments() {
                             </p>
                             <div className="flex items-center gap-2 text-sm text-neutral-500 dark:text-neutral-400">
                               <span>
-                                {new Date(payment.createdAt).toLocaleDateString(i18n.language)}
+                                {new Date(payment.createdAt).toLocaleDateString(i18n.language, { timeZone })}
                               </span>
                               <span>·</span>
                               <span>{payment.creditPackageName || t('admin.payments.package')}</span>

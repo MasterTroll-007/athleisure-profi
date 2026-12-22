@@ -272,7 +272,7 @@ export function authHeaders(token: string): Record<string, string> {
   return { Authorization: `Bearer ${token}` }
 }
 
-export async function expectJson<T>(response: APIResponse, expectedStatus = 200): Promise<T> {
+export async function expectJson<T>(response: Pick<APIResponse, 'status' | 'json'>, expectedStatus = 200): Promise<T> {
   expect(response.status()).toBe(expectedStatus)
   return response.json() as Promise<T>
 }

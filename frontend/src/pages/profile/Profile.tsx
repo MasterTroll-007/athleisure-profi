@@ -24,8 +24,10 @@ import {
 } from 'lucide-react'
 import { Button, Input, Modal } from '@/components/ui'
 import { useToast } from '@/components/ui/Toast'
+import { useCreditBalance } from '@/hooks/useCreditBalance'
 import { authApi } from '@/services/api'
 import { useAuthStore } from '@/stores/authStore'
+import type { User as ProfileUser } from '@/types/api'
 import LanguageSwitch from '@/components/layout/LanguageSwitch'
 
 const profileSchema = z.object({
@@ -169,6 +171,7 @@ function Row(props: RowProps) {
 export default function Profile() {
   const { t, i18n } = useTranslation()
   const { user, updateUser, logout } = useAuthStore()
+  useCreditBalance()
   const { showToast } = useToast()
 
   const [openRow, setOpenRow] = useState<ExpandableRow>(null)
@@ -203,11 +206,20 @@ export default function Profile() {
     resolver: zodResolver(passwordSchema),
   })
 
+  const applyProfile = (data: ProfileUser, before: ProfileUser | null) => {
+    const current = useAuthStore.getState().user
+    if (before?.id !== data.id || current?.id !== data.id) return false
+    // Saving settings cannot change credits. Keep any balance refreshed during the save.
+    updateUser(current === before ? data : { ...data, credits: current.credits })
+    showToast('success', t('profile.saved'))
+    return true
+  }
+
   const profileMutation = useMutation({
     mutationFn: authApi.updateProfile,
-    onSuccess: (data) => {
-      updateUser(data)
-      showToast('success', t('profile.saved'))
+    onMutate: () => useAuthStore.getState().user,
+    onSuccess: (data, _, before) => {
+      if (!applyProfile(data, before)) return
       resetProfileForm({
         firstName: data.firstName ?? '',
         lastName: data.lastName ?? '',
@@ -223,10 +235,8 @@ export default function Profile() {
   const reminderMutation = useMutation({
     mutationFn: (data: { emailRemindersEnabled: boolean; reminderHoursBefore: number }) =>
       authApi.updateProfile(data),
-    onSuccess: (data) => {
-      updateUser(data)
-      showToast('success', t('profile.saved'))
-    },
+    onMutate: () => useAuthStore.getState().user,
+    onSuccess: (data, _, before) => applyProfile(data, before),
     onError: () => {
       showToast('error', t('errors.somethingWrong'))
     },

@@ -3,6 +3,7 @@ package com.fitness.service
 import com.fitness.dto.*
 import com.fitness.entity.CreditTransaction
 import com.fitness.entity.Reservation
+import com.fitness.entity.Slot
 import com.fitness.entity.SlotStatus
 import com.fitness.entity.TransactionType
 import com.fitness.mapper.ReservationMapper
@@ -157,8 +158,9 @@ class ReservationService(
 
     fun getUserReservationsPage(userId: String, scope: String, pageable: Pageable): PageDTO<ReservationDTO> {
         val userUUID = UUID.fromString(userId)
-        val today = LocalDate.now()
-        val now = LocalTime.now()
+        val current = LocalDateTime.now(ReservationBookingRules.BOOKING_ZONE)
+        val today = current.toLocalDate()
+        val now = current.toLocalTime()
         val page = when (scope.lowercase()) {
             "upcoming" -> reservationRepository.findUpcomingByUserId(userUUID, today, now, pageable)
             "past" -> reservationRepository.findPastByUserId(userUUID, today, now, pageable)
@@ -170,7 +172,9 @@ class ReservationService(
     }
 
     fun getUpcomingReservations(userId: String): List<ReservationDTO> {
-        val reservations = reservationRepository.findUpcomingByUserId(UUID.fromString(userId), LocalDate.now())
+        val reservations = reservationRepository.findUpcomingByUserId(
+            UUID.fromString(userId), LocalDate.now(ReservationBookingRules.BOOKING_ZONE)
+        )
         return reservationMapper.toDTOBatch(reservations)
     }
 
@@ -189,8 +193,9 @@ class ReservationService(
             throw org.springframework.security.access.AccessDeniedException("Access denied")
         }
 
-        val reservationInstant = java.time.LocalDateTime.of(reservation.date, reservation.startTime)
-        if (reservationInstant.isBefore(java.time.LocalDateTime.now())) {
+        val now = Instant.now()
+        val start = reservationStart(reservation)
+        if (!start.isAfter(now)) {
             throw IllegalArgumentException("Cannot cancel a past reservation")
         }
 
@@ -198,36 +203,19 @@ class ReservationService(
             throw IllegalArgumentException("Reservation already cancelled")
         }
 
-        // Get trainer's cancellation policy
-        val trainerId = reservation.slotId?.let { slotId ->
-            slotRepository.findById(slotId).orElse(null)?.adminId
-        }
+        // Match booking's user-before-slot lock order and use the locked slot for the policy too.
+        val cancelUser = userRepository.findByIdForUpdate(reservation.userId)
+        val slot = reservation.slotId?.let { slotRepository.findByIdForUpdate(it) }
+        val trainerId = slot?.adminId
         val policy = trainerId?.let { cancellationPolicyRepository.findByTrainerId(it) }
 
         // Calculate refund based on policy
-        val reservationDateTime = LocalDateTime.of(reservation.date, reservation.startTime)
-        val now = LocalDateTime.now(ZoneId.systemDefault())
-        val hoursUntil = ChronoUnit.MINUTES.between(now, reservationDateTime) / 60.0
+        val hoursUntil = ChronoUnit.MINUTES.between(now, start) / 60.0
 
         val (refundPercentage, policyApplied) = reservationPolicy.calculateRefundPercentage(policy, hoursUntil)
         val refundAmount = (reservation.creditsUsed * refundPercentage / 100.0).toInt()
 
-        val updated = reservation.copy(
-            status = "cancelled",
-            cancelledAt = Instant.now()
-        )
-        reservationRepository.save(updated)
-
-        // Update slot status back to UNLOCKED if it was full
-        reservation.slotId?.let { slotId ->
-            val slot = slotRepository.findByIdForUpdate(slotId)
-            if (slot != null) {
-                val currentBookings = reservationRepository.countConfirmedByDateAndSlotId(reservation.date, slotId)
-                if (slot.status == SlotStatus.RESERVED && currentBookings < slot.capacity) {
-                    slotRepository.save(slot.copy(status = SlotStatus.UNLOCKED))
-                }
-            }
-        }
+        val updated = cancelAndReleaseSlot(reservation, slot)
 
         // Refund credits based on policy
         if (refundAmount > 0) {
@@ -251,7 +239,6 @@ class ReservationService(
         }
 
         // Notify trainer about cancelled reservation
-        val cancelUser = userRepository.findById(reservation.userId).orElse(null)
         if (cancelUser != null) {
             val resolvedTrainerId = trainerId ?: cancelUser.trainerId
             if (resolvedTrainerId != null) {
@@ -399,6 +386,9 @@ class ReservationService(
     fun adminCancelReservation(reservationId: String, refundCredits: Boolean, adminId: String? = null, adminEmail: String? = null): ReservationDTO {
         val reservation = reservationRepository.findByIdForUpdate(UUID.fromString(reservationId))
             ?: throw NoSuchElementException("Reservation not found")
+        val client = userRepository.findByIdForUpdate(reservation.userId)
+        // Lock before the ownership check can load the slot into the persistence context.
+        val slot = reservation.slotId?.let { slotRepository.findByIdForUpdate(it) }
         val adminUUID = adminId?.let { UUID.fromString(it) }
         if (adminUUID != null) {
             reservationPolicy.requireReservationOwnedByAdmin(reservation, adminUUID)
@@ -408,22 +398,7 @@ class ReservationService(
             throw IllegalArgumentException("Reservation already cancelled")
         }
 
-        val updated = reservation.copy(
-            status = "cancelled",
-            cancelledAt = Instant.now()
-        )
-        reservationRepository.save(updated)
-
-        // Update slot status back to UNLOCKED
-        reservation.slotId?.let { slotId ->
-            val slot = slotRepository.findByIdForUpdate(slotId)
-            if (slot != null) {
-                val currentBookings = reservationRepository.countConfirmedByDateAndSlotId(reservation.date, slotId)
-                if (currentBookings < slot.capacity && slot.status == SlotStatus.RESERVED) {
-                    slotRepository.save(slot.copy(status = SlotStatus.UNLOCKED))
-                }
-            }
-        }
+        val updated = cancelAndReleaseSlot(reservation, slot)
 
         // Refund credits if requested and credits were used
         val creditsRefunded = if (refundCredits && reservation.creditsUsed > 0) {
@@ -443,7 +418,6 @@ class ReservationService(
         }
         
         if (adminId != null) {
-            val client = userRepository.findById(reservation.userId).orElse(null)
             auditService.logAdminReservationCancelled(
                 adminId = UUID.fromString(adminId),
                 adminEmail = adminEmail,
@@ -455,6 +429,16 @@ class ReservationService(
         }
 
         return reservationMapper.toDTO(updated)
+    }
+
+    private fun cancelAndReleaseSlot(reservation: Reservation, slot: Slot?): Reservation {
+        val cancelled = reservationRepository.save(reservation.copy(status = "cancelled", cancelledAt = Instant.now()))
+        if (slot?.status == SlotStatus.RESERVED && reservation.slotId != null &&
+            reservationRepository.countConfirmedByDateAndSlotId(reservation.date, reservation.slotId) < slot.capacity
+        ) {
+            slotRepository.save(slot.copy(status = SlotStatus.UNLOCKED))
+        }
+        return cancelled
     }
 
     fun adminRescheduleReservation(
@@ -469,14 +453,11 @@ class ReservationService(
      */
     @Transactional
     fun updateReservationNote(reservationId: String, note: String?, adminId: String): ReservationDTO {
-        val reservation = reservationRepository.findById(UUID.fromString(reservationId))
-            .orElseThrow { NoSuchElementException("Reservation not found") }
+        val reservation = reservationRepository.findByIdForUpdate(UUID.fromString(reservationId))
+            ?: throw NoSuchElementException("Reservation not found")
         reservationPolicy.requireReservationOwnedByAdmin(reservation, UUID.fromString(adminId))
 
-        val updated = reservation.copy(note = note)
-        reservationRepository.save(updated)
-
-        return reservationMapper.toDTO(updated)
+        return reservationMapper.toDTO(reservationRepository.save(reservation.copy(note = note)))
     }
 
     @Transactional
@@ -528,9 +509,7 @@ class ReservationService(
         val policy = trainerId?.let { cancellationPolicyRepository.findByTrainerId(it) }
 
         // Calculate refund based on policy
-        val reservationDateTime = LocalDateTime.of(reservation.date, reservation.startTime)
-        val now = LocalDateTime.now(ZoneId.systemDefault())
-        val hoursUntil = ChronoUnit.MINUTES.between(now, reservationDateTime) / 60.0
+        val hoursUntil = ChronoUnit.MINUTES.between(Instant.now(), reservationStart(reservation)) / 60.0
 
         val (refundPercentage, policyApplied) = reservationPolicy.calculateRefundPercentage(policy, hoursUntil)
         val refundAmount = (reservation.creditsUsed * refundPercentage / 100.0).toInt()
@@ -544,4 +523,7 @@ class ReservationService(
             policyApplied = policyApplied
         )
     }
+
+    private fun reservationStart(reservation: Reservation): Instant =
+        reservation.date.atTime(reservation.startTime).atZone(ReservationBookingRules.BOOKING_ZONE).toInstant()
 }

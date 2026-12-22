@@ -26,47 +26,27 @@ class CancellationPolicyService(
         return cancellationPolicyRepository.findByTrainerId(trainerId)?.toDTO()
     }
 
-    fun getOrCreatePolicyForTrainer(trainerId: UUID): CancellationPolicyDTO {
-        val existing = cancellationPolicyRepository.findByTrainerId(trainerId)
-        if (existing != null) {
-            return existing.toDTO()
-        }
+    @Transactional(readOnly = true)
+    fun getOrCreatePolicyForTrainer(trainerId: UUID): CancellationPolicyDTO =
+        policyOrDraft(trainerId).toDTO()
 
-        val defaultPolicy = CancellationPolicy(
-            trainerId = trainerId,
-            fullRefundHours = 24,
-            partialRefundHours = null,
-            partialRefundPercentage = null,
-            noRefundHours = 0,
-            isActive = true
-        )
-        return cancellationPolicyRepository.save(defaultPolicy).toDTO()
-    }
+    private fun policyOrDraft(trainerId: UUID): CancellationPolicy =
+        cancellationPolicyRepository.findByTrainerId(trainerId)
+            ?: CancellationPolicy(trainerId = trainerId, isActive = false)
 
     @Transactional
     fun updatePolicy(trainerId: UUID, request: UpdateCancellationPolicyRequest): CancellationPolicyDTO {
-        val existing = cancellationPolicyRepository.findByTrainerId(trainerId)
+        val existing = policyOrDraft(trainerId)
         val clearPartialRefund = request.clearPartialRefund == true
 
-        val policy = if (existing != null) {
-            existing.copy(
-                fullRefundHours = request.fullRefundHours ?: existing.fullRefundHours,
-                partialRefundHours = if (clearPartialRefund) null else request.partialRefundHours ?: existing.partialRefundHours,
-                partialRefundPercentage = if (clearPartialRefund) null else request.partialRefundPercentage ?: existing.partialRefundPercentage,
-                noRefundHours = request.noRefundHours ?: existing.noRefundHours,
-                isActive = request.isActive ?: existing.isActive,
-                updatedAt = Instant.now()
-            )
-        } else {
-            CancellationPolicy(
-                trainerId = trainerId,
-                fullRefundHours = request.fullRefundHours ?: 24,
-                partialRefundHours = if (clearPartialRefund) null else request.partialRefundHours,
-                partialRefundPercentage = if (clearPartialRefund) null else request.partialRefundPercentage,
-                noRefundHours = request.noRefundHours ?: 0,
-                isActive = request.isActive ?: true
-            )
-        }
+        val policy = existing.copy(
+            fullRefundHours = request.fullRefundHours ?: existing.fullRefundHours,
+            partialRefundHours = if (clearPartialRefund) null else request.partialRefundHours ?: existing.partialRefundHours,
+            partialRefundPercentage = if (clearPartialRefund) null else request.partialRefundPercentage ?: existing.partialRefundPercentage,
+            noRefundHours = request.noRefundHours ?: existing.noRefundHours,
+            isActive = request.isActive ?: existing.isActive,
+            updatedAt = Instant.now()
+        )
 
         return cancellationPolicyRepository.save(policy).toDTO()
     }
@@ -123,7 +103,8 @@ class CancellationPolicyService(
     }
 
     private fun CancellationPolicy.toDTO() = CancellationPolicyDTO(
-        id = this.id.toString(),
+        // Keep the response UUID-shaped for unsaved drafts. PATCH identifies the trainer by principal.
+        id = (this.id ?: UUID(0, 0)).toString(),
         fullRefundHours = this.fullRefundHours,
         partialRefundHours = this.partialRefundHours,
         partialRefundPercentage = this.partialRefundPercentage,

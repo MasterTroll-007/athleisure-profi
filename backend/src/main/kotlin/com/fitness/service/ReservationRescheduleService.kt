@@ -113,7 +113,6 @@ class ReservationRescheduleService(
     ): Slot {
         val requestedSlot = request.targetSlotId?.let { slotRepository.findByIdForUpdate(UUID.fromString(it)) }
             ?: slotRepository.findByDateAndStartTimeAndAdminId(targetDate, targetStart, adminId)
-                ?.let { slotRepository.findByIdForUpdate(it.id!!) }
 
         if (requestedSlot != null) {
             reservationPolicy.requireSlotMatchesRequest(requestedSlot.date, requestedSlot.startTime, requestedSlot.endTime, targetDate, targetStart, targetEnd)

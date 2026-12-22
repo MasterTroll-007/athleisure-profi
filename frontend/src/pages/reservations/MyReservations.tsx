@@ -1,28 +1,27 @@
-import { useState, useCallback, useEffect, useMemo } from 'react'
+import { useState, useCallback, useMemo } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Calendar, Clock, Download, Star, X } from 'lucide-react'
-import { Card, Button, Badge, Modal, Spinner, Pagination, Textarea } from '@/components/ui'
+import { CancelReservationModal } from '@/components/calendar/modals/CancelReservationModal'
+import { Card, Button, Badge, Modal, Pagination, Textarea } from '@/components/ui'
 import { useToast } from '@/components/ui/Toast'
 import { ReservationSkeleton } from '@/components/ui/Skeleton'
 import EmptyState from '@/components/ui/EmptyState'
 import PullToRefresh from '@/components/ui/PullToRefresh'
 import { feedbackApi, reservationApi } from '@/services/api'
-import { useAuthStore } from '@/stores/authStore'
+import { useCancelReservation } from '@/hooks/useCalendarMutations'
 import { formatDate, formatTime } from '@/utils/formatters'
-import type { Reservation, CancellationRefundPreview } from '@/types/api'
+import { canCancelReservation } from '@/utils/reservation'
+import type { Reservation } from '@/types/api'
 
 export default function MyReservations() {
   const { t, i18n } = useTranslation()
-  const { user, updateUser } = useAuthStore()
   const { showToast } = useToast()
   const queryClient = useQueryClient()
 
   const [activeTab, setActiveTab] = useState<'upcoming' | 'past'>('upcoming')
   const [page, setPage] = useState(0)
-  const [cancelingId, setCancelingId] = useState<string | null>(null)
-  const [refundPreview, setRefundPreview] = useState<CancellationRefundPreview | null>(null)
-  const [isLoadingPreview, setIsLoadingPreview] = useState(false)
+  const [canceling, setCanceling] = useState<Reservation | null>(null)
   const [feedbackReservation, setFeedbackReservation] = useState<Reservation | null>(null)
   const [feedbackRating, setFeedbackRating] = useState(5)
   const [feedbackComment, setFeedbackComment] = useState('')
@@ -46,35 +45,23 @@ export default function MyReservations() {
     return new Set((myFeedbackPage?.content || []).map((feedback) => feedback.reservationId))
   }, [myFeedbackPage])
 
-  useEffect(() => {
+  const changeTab = (tab: typeof activeTab) => {
+    if (tab === activeTab) return
+    setActiveTab(tab)
     setPage(0)
-  }, [activeTab])
+  }
 
   const handleRefresh = useCallback(async () => {
     await refetch()
   }, [refetch])
 
-  const cancelMutation = useMutation({
-    mutationFn: reservationApi.cancel,
-    onSuccess: (data) => {
-      showToast('success', t('myReservations.cancelSuccess'))
-      setCancelingId(null)
-      setRefundPreview(null)
-      // Invalidate all relevant queries
-      queryClient.invalidateQueries({ queryKey: ['reservations'] })
-      queryClient.invalidateQueries({ queryKey: ['myReservations'] })
-      queryClient.invalidateQueries({ queryKey: ['availableSlots'] })
-      queryClient.invalidateQueries({ queryKey: ['admin', 'slots'] })
-      // Refund credit based on actual refund amount
-      if (user) {
-        updateUser({ ...user, credits: user.credits + data.refundAmount })
-      }
+  const displayedReservations = reservationsPage?.content || []
+  const cancelMutation = useCancelReservation({
+    onUserCancelSuccess: () => {
+      setCanceling(null)
+      if (page > 0 && displayedReservations.length === 1) setPage(page - 1)
     },
-    onError: (error: { response?: { data?: { message?: string } } }) => {
-      showToast('error', error.response?.data?.message || t('myReservations.cancelTooLate'))
-      setCancelingId(null)
-      setRefundPreview(null)
-    },
+    onUserCancelError: () => setCanceling(null),
   })
 
   const feedbackMutation = useMutation({
@@ -91,42 +78,11 @@ export default function MyReservations() {
     },
   })
 
-  // Fetch refund preview when canceling modal opens
-  useEffect(() => {
-    if (cancelingId) {
-      setIsLoadingPreview(true)
-      reservationApi.getRefundPreview(cancelingId)
-        .then(preview => {
-          setRefundPreview(preview)
-        })
-        .catch(() => {
-          // If preview fails, still allow cancellation but show generic message
-          setRefundPreview(null)
-        })
-        .finally(() => {
-          setIsLoadingPreview(false)
-        })
+  const handleCancelClick = (reservation: Reservation) => {
+    if (canCancelReservation(reservation)) {
+      setCanceling(reservation)
     } else {
-      setRefundPreview(null)
-    }
-  }, [cancelingId])
-
-  const now = new Date()
-  const displayedReservations = reservationsPage?.content || []
-
-  const canCancel = (reservation: Reservation) => {
-    const reservationDateTime = new Date(`${reservation.date}T${reservation.startTime}`)
-    const hoursUntil = (reservationDateTime.getTime() - now.getTime()) / (1000 * 60 * 60)
-    return hoursUntil >= 24 && reservation.status === 'confirmed'
-  }
-
-  const handleCancelClick = (id: string) => {
-    setCancelingId(id)
-  }
-
-  const confirmCancel = () => {
-    if (cancelingId) {
-      cancelMutation.mutate(cancelingId)
+      showToast('error', t('myReservations.cancelTooLate'))
     }
   }
 
@@ -177,7 +133,7 @@ export default function MyReservations() {
         <button
           role="tab"
           aria-selected={activeTab === 'upcoming'}
-          onClick={() => setActiveTab('upcoming')}
+          onClick={() => changeTab('upcoming')}
           className={`flex-1 py-2 px-4 rounded-md text-sm font-medium transition-colors ${
             activeTab === 'upcoming'
               ? 'bg-white dark:bg-dark-surfaceHover text-neutral-900 dark:text-white shadow-sm'
@@ -189,7 +145,7 @@ export default function MyReservations() {
         <button
           role="tab"
           aria-selected={activeTab === 'past'}
-          onClick={() => setActiveTab('past')}
+          onClick={() => changeTab('past')}
           className={`flex-1 py-2 px-4 rounded-md text-sm font-medium transition-colors ${
             activeTab === 'past'
               ? 'bg-white dark:bg-dark-surfaceHover text-neutral-900 dark:text-white shadow-sm'
@@ -239,11 +195,12 @@ export default function MyReservations() {
                     </div>
                   </div>
 
-                  {activeTab === 'upcoming' && canCancel(reservation) ? (
+                  {activeTab === 'upcoming' && canCancelReservation(reservation) ? (
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => handleCancelClick(reservation.id)}
+                      aria-label={t('myReservations.cancelReservation')}
+                      onClick={() => handleCancelClick(reservation)}
                       className="text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 min-h-[44px] min-w-[44px]"
                     >
                       <X size={18} />
@@ -273,6 +230,17 @@ export default function MyReservations() {
         )}
       </PullToRefresh>
 
+      {reservationsPage && (
+        <Pagination
+          page={reservationsPage.page}
+          totalPages={reservationsPage.totalPages}
+          totalElements={reservationsPage.totalElements}
+          size={reservationsPage.size}
+          onPageChange={setPage}
+          isLoading={isFetching}
+        />
+      )}
+
       {activeTab === 'past' && workoutsPage && workoutsPage.content.length > 0 && (
         <Card variant="bordered">
           <h2 className="text-lg font-heading font-semibold text-neutral-900 dark:text-white mb-4">
@@ -296,97 +264,17 @@ export default function MyReservations() {
                 )}
               </div>
             ))}
-            {reservationsPage && (
-              <Pagination
-                page={reservationsPage.page}
-                totalPages={reservationsPage.totalPages}
-                totalElements={reservationsPage.totalElements}
-                size={reservationsPage.size}
-                onPageChange={setPage}
-                isLoading={isFetching}
-              />
-            )}
           </div>
         </Card>
       )}
 
-      {/* Cancel confirmation modal */}
-      <Modal
-        isOpen={!!cancelingId}
-        onClose={() => setCancelingId(null)}
-        title={t('myReservations.cancel')}
-        size="sm"
-      >
-        <div className="space-y-4">
-          <p className="text-neutral-600 dark:text-neutral-300">
-            {t('myReservations.cancelConfirm')}
-          </p>
-
-          {isLoadingPreview ? (
-            <div className="flex items-center justify-center py-4">
-              <Spinner size="md" />
-            </div>
-          ) : refundPreview ? (
-            <div className={`p-3 rounded-lg ${
-              refundPreview.refundPercentage === 100
-                ? 'bg-green-50 dark:bg-green-900/20'
-                : refundPreview.refundPercentage > 0
-                ? 'bg-amber-50 dark:bg-amber-900/20'
-                : 'bg-red-50 dark:bg-red-900/20'
-            }`}>
-              <p className={`text-sm font-medium ${
-                refundPreview.refundPercentage === 100
-                  ? 'text-green-700 dark:text-green-300'
-                  : refundPreview.refundPercentage > 0
-                  ? 'text-amber-700 dark:text-amber-300'
-                  : 'text-red-700 dark:text-red-300'
-              }`}>
-                {refundPreview.refundPercentage === 100
-                  ? t('myReservations.fullRefund', { credits: refundPreview.refundAmount })
-                  : refundPreview.refundPercentage > 0
-                  ? t('myReservations.partialRefund', {
-                      credits: refundPreview.refundAmount,
-                      percentage: refundPreview.refundPercentage
-                    })
-                  : t('myReservations.noRefund')}
-              </p>
-              <p className={`text-xs mt-1 ${
-                refundPreview.refundPercentage === 100
-                  ? 'text-green-600 dark:text-green-400'
-                  : refundPreview.refundPercentage > 0
-                  ? 'text-amber-600 dark:text-amber-400'
-                  : 'text-red-600 dark:text-red-400'
-              }`}>
-                {t('myReservations.hoursUntilReservation', {
-                  hours: Math.max(0, Math.floor(refundPreview.hoursUntilReservation))
-                })}
-              </p>
-            </div>
-          ) : (
-            <p className="text-sm text-green-600 dark:text-green-400">
-              {t('myReservations.creditsRefunded')}
-            </p>
-          )}
-
-          <div className="flex flex-col-reverse gap-3 sm:flex-row">
-            <Button
-              variant="secondary"
-              className="flex-1"
-              onClick={() => setCancelingId(null)}
-            >
-              {t('common.back')}
-            </Button>
-            <Button
-              variant="danger"
-              className="flex-1"
-              onClick={confirmCancel}
-              isLoading={cancelMutation.isPending}
-            >
-              {t('myReservations.cancel')}
-            </Button>
-          </div>
-        </div>
-      </Modal>
+      <CancelReservationModal
+        isOpen={!!canceling}
+        reservation={canceling}
+        isLoading={cancelMutation.isPending}
+        onConfirm={() => canceling && cancelMutation.mutate(canceling.id)}
+        onClose={() => setCanceling(null)}
+      />
 
       <Modal
         isOpen={!!feedbackReservation}

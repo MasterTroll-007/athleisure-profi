@@ -1,8 +1,10 @@
 # Production deployment
 
-A push to `main` triggers [Deploy](../.github/workflows/deploy.yml) and [CI](../.github/workflows/ci.yml)
-independently. **Deploy can finish before the tests.** Check CI on the proposed change before
-merging and verify both runs for the released commit.
+Pull requests to `main` run [CI](../.github/workflows/ci.yml) only. On a push to `main`,
+[Deploy](../.github/workflows/deploy.yml) calls the same workflow for the pushed commit.
+The API, web and Playwright checks must pass before Docker images are
+published. Production runs cannot overlap. A newer push can replace a pending run without
+interrupting an active migration.
 
 ## Server setup
 

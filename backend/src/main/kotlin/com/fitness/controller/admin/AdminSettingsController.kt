@@ -5,6 +5,8 @@ import com.fitness.repository.UserRepository
 import com.fitness.security.UserPrincipal
 import com.fitness.service.AdminSettingsService
 import jakarta.validation.Valid
+import org.springframework.dao.PessimisticLockingFailureException
+import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.security.core.annotation.AuthenticationPrincipal
@@ -35,9 +37,13 @@ class AdminSettingsController(
     fun updateSettings(
         @AuthenticationPrincipal principal: UserPrincipal,
         @Valid @RequestBody request: UpdateAdminSettingsRequest
-    ): ResponseEntity<AdminSettingsDTO> {
-        val settings = adminSettingsService.updateSettings(UUID.fromString(principal.userId), request)
-        return ResponseEntity.ok(settings)
+    ): ResponseEntity<Any> {
+        return try {
+            val settings = adminSettingsService.updateSettings(UUID.fromString(principal.userId), request)
+            ResponseEntity.ok(settings)
+        } catch (_: PessimisticLockingFailureException) {
+            ResponseEntity.status(HttpStatus.CONFLICT).body(mapOf("error" to "Slot is being updated. Please retry."))
+        }
     }
 
     @PostMapping("/settings/regenerate-code")

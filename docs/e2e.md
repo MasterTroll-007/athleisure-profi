@@ -1,8 +1,8 @@
 # End-to-end tests
 
-Run Playwright only through the [CI workflow](../.github/workflows/ci.yml) on pull requests to
-`main` and pushes to `main`. The E2E job waits for the API and web checks to pass. Use a pull
-request to exercise the suite without triggering the production deploy.
+Run Playwright only through the [CI workflow](../.github/workflows/ci.yml). Pull requests to
+`main` run CI directly. On pushes to `main`, [Deploy](../.github/workflows/deploy.yml) runs
+CI before publishing images. The E2E job waits for the API and web checks to pass.
 
 ## Test environment
 

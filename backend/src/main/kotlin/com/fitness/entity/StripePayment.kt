@@ -1,11 +1,14 @@
 package com.fitness.entity
 
 import jakarta.persistence.*
+import org.hibernate.annotations.DynamicUpdate
 import java.math.BigDecimal
 import java.time.Instant
 import java.util.*
 
 @Entity
+// Write only changed columns so a stale accounting sync cannot revert a concurrent settlement.
+@DynamicUpdate
 @Table(
     name = "stripe_payments",
     indexes = [
@@ -60,5 +63,18 @@ data class StripePayment(
     val createdAt: Instant = Instant.now(),
 
     @Column(name = "updated_at")
-    var updatedAt: Instant = Instant.now()
-)
+    var updatedAt: Instant = Instant.now(),
+
+    @Column(name = "purchased_credits")
+    val purchasedCredits: Int? = null,
+
+    @Column(name = "seller_id", updatable = false)
+    val sellerId: UUID? = null,
+
+    @Column(name = "purchased_package_name", updatable = false)
+    val purchasedPackageName: String? = null
+) {
+    // Only older checkouts need the current package name as a display fallback.
+    fun packageDisplayName(currentPackage: CreditPackage?): String? =
+        purchasedPackageName ?: currentPackage?.nameCs
+}

@@ -7,6 +7,7 @@ import com.fitness.dto.CreateFeedbackRequest
 import com.fitness.dto.CreateReservationRequest
 import com.fitness.dto.CreateSlotRequest
 import com.fitness.dto.TemplateSlotDTO
+import com.fitness.entity.CancellationPolicy
 import com.fitness.entity.CreditTransaction
 import com.fitness.dto.UpdateAdminSettingsRequest
 import com.fitness.entity.Reservation
@@ -30,6 +31,7 @@ import java.time.Instant
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZonedDateTime
 import java.util.UUID
 
 class ProductionReleaseGuardsIT : IntegrationTestBase() {
@@ -46,6 +48,30 @@ class ProductionReleaseGuardsIT : IntegrationTestBase() {
     @Autowired private lateinit var pricingItemRepository: PricingItemRepository
     @Autowired private lateinit var slotPricingItemRepository: SlotPricingItemRepository
     @Autowired private lateinit var entityManager: EntityManager
+
+    @Test
+    fun `cancellation preview and refund use Prague time even on a UTC server`() {
+        val trainer = userRepository.save(TestFixtures.adminUser())
+        val client = userRepository.save(TestFixtures.user(credits = 0, trainerId = trainer.id))
+        entityManager.persist(CancellationPolicy(
+            trainerId = trainer.id!!, fullRefundHours = 12, partialRefundHours = 6, partialRefundPercentage = 50
+        ))
+        val start = ZonedDateTime.now(ReservationBookingRules.BOOKING_ZONE).plusMinutes(690)
+        val slot = slotRepository.save(TestFixtures.slot(
+            date = start.toLocalDate(), start = start.toLocalTime(), adminId = trainer.id, status = SlotStatus.RESERVED
+        ))
+        val booking = reservationRepository.save(Reservation(
+            userId = client.id!!, slotId = slot.id, date = slot.date, startTime = slot.startTime,
+            endTime = slot.endTime, creditsUsed = 4
+        ))
+        val preview = reservationService.getRefundPreview(client.id.toString(), booking.id.toString())
+        assertThat(preview.refundAmount).isEqualTo(2)
+        val result = reservationService.cancelReservation(client.id.toString(), booking.id.toString())
+        assertThat(result.refundAmount).isEqualTo(preview.refundAmount)
+        entityManager.flush()
+        entityManager.clear()
+        assertThat(userRepository.findById(client.id!!).orElseThrow().credits).isEqualTo(2)
+    }
 
     @Test
     fun `admin reservation deducts the slot pricing item credits`() {

@@ -161,6 +161,68 @@ class AccountingExportServiceTest {
         assertThat(zipEntry(report.bytes, "souhrn.html")).contains("15. 4. 2026 - 5. 5. 2026")
     }
 
+    @Test
+    fun `payment names and credits come from checkout with a package fallback for legacy rows`() {
+        val trainerId = UUID.randomUUID()
+        val packageId = UUID.randomUUID()
+        val editedPackage = CreditPackage(
+            id = packageId,
+            trainerId = trainerId,
+            nameCs = "Upravený balíček",
+            credits = 6,
+            priceCzk = BigDecimal("500.00")
+        )
+        fun payment(session: String, purchasedCredits: Int?, name: String?, creditPackageId: UUID? = packageId) = StripePayment(
+            id = UUID.randomUUID(),
+            stripeSessionId = session,
+            amount = BigDecimal("500.00"),
+            status = "completed",
+            creditPackageId = creditPackageId,
+            createdAt = Instant.parse("2026-05-05T10:00:00Z"),
+            purchasedCredits = purchasedCredits,
+            purchasedPackageName = name
+        )
+
+        every { stripePaymentRepository.findByTrainerIdAndCreatedAtBetween(trainerId, any(), any()) } returns listOf(
+            payment("cs_before_edit", 10, "10 kreditů"),
+            payment("cs_after_edit", 6, editedPackage.nameCs),
+            payment("cs_legacy", null, null),
+            payment("cs_deleted", 25, "25 kreditů", creditPackageId = null),
+            payment("cs_unknown", null, null, creditPackageId = null)
+        )
+        every { creditTransactionRepository.findByTrainerIdAndCreatedAtBetween(trainerId, any(), any()) } returns emptyList()
+        every { payoutRepository.findByCreatedAtStripeBetween(any(), any()) } returns emptyList()
+        every { creditPackageRepository.findAllById(any<Iterable<UUID>>()) } returns listOf(editedPackage)
+
+        val report = service.buildMonthlyPackage(trainerId, YearMonth.of(2026, 5))
+
+        val csvRows = zipEntry(report.bytes, "payments.csv").trim().lines().drop(1)
+            .map { it.split(",") }
+            .associateBy { it[12] }
+        assertThat(csvRows.mapValues { it.value[5] }).isEqualTo(
+            mapOf("cs_before_edit" to "10 kreditů", "cs_after_edit" to editedPackage.nameCs,
+                "cs_legacy" to editedPackage.nameCs, "cs_deleted" to "25 kreditů", "cs_unknown" to "")
+        )
+        assertThat(csvRows.mapValues { it.value[6] }).isEqualTo(
+            mapOf("cs_before_edit" to "10", "cs_after_edit" to "6", "cs_legacy" to "6", "cs_deleted" to "25", "cs_unknown" to "")
+        )
+
+        val rows = zipEntry(report.bytes, "souhrn.html").split("</tr>")
+        fun cells(marker: String) = rows.single { marker in it }
+            .split("</td>").dropLast(1).map { it.substringAfterLast(">") }
+
+        assertThat(cells("cs_before_edit").slice(3..4)).containsExactly("10 kreditů", "10")
+        assertThat(cells("cs_after_edit").slice(3..4)).containsExactly(editedPackage.nameCs, "6")
+        assertThat(cells("cs_legacy").slice(3..4)).containsExactly(editedPackage.nameCs, "6")
+        assertThat(cells("cs_deleted").slice(3..4)).containsExactly("25 kreditů", "25")
+        assertThat(cells("cs_unknown").slice(3..4)).containsExactly("", "")
+        assertThat(cells("<td>5. 5. 2026</td>")[5]).isEqualTo("47")
+        assertThat(cells("<td>10 kreditů</td><td class=\"num\">1</td>")[2]).isEqualTo("10")
+        assertThat(cells("<td>Upravený balíček</td><td class=\"num\">2</td>")[2]).isEqualTo("12")
+        assertThat(cells("<td>25 kreditů</td><td class=\"num\">1</td>")[2]).isEqualTo("25")
+        assertThat(cells("<td>Neznámý balíček</td>")[2]).isEqualTo("0")
+    }
+
     private fun zipEntry(bytes: ByteArray, name: String): String {
         ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
             while (true) {

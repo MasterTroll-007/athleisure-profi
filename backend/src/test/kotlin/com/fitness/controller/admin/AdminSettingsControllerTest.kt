@@ -11,6 +11,8 @@ import io.mockk.mockk
 import io.mockk.verify
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.springframework.dao.PessimisticLockingFailureException
+import org.springframework.http.HttpStatus
 import java.util.Optional
 import java.util.UUID
 
@@ -44,6 +46,19 @@ class AdminSettingsControllerTest {
 
         assertThat(dto).isEqualTo(expected)
         verify(exactly = 1) { adminSettingsService.updateSettings(adminId, request) }
+    }
+
+    @Test
+    fun `settings update reports a locked slot as a conflict`() {
+        val adminId = UUID.randomUUID()
+        val request = UpdateAdminSettingsRequest(calendarStartHour = 8)
+        every { adminSettingsService.updateSettings(adminId, request) } throws
+            PessimisticLockingFailureException("locked")
+
+        val response = controller.updateSettings(principal(adminId), request)
+
+        assertThat(response.statusCode).isEqualTo(HttpStatus.CONFLICT)
+        assertThat(response.body).isEqualTo(mapOf("error" to "Slot is being updated. Please retry."))
     }
 
     @Test

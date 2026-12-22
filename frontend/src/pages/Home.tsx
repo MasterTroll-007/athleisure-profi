@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { CalendarPlus, CreditCard, Calendar, Clock, Users, LayoutTemplate, Tag } from 'lucide-react'
 import { Card, Badge, Button, Spinner } from '@/components/ui'
+import { useCreditBalance } from '@/hooks/useCreditBalance'
 import { useAuthStore } from '@/stores/authStore'
 import { useThemeStore } from '@/stores/themeStore'
 import { reservationApi, creditApi, adminApi } from '@/services/api'
@@ -254,6 +255,7 @@ function AdminHome() {
 function ClientHome() {
   const { t, i18n } = useTranslation()
   const { user } = useAuthStore()
+  useCreditBalance()
 
   const { data: upcomingReservations, isLoading: reservationsLoading } = useQuery({
     queryKey: ['reservations', 'upcoming'],
@@ -261,8 +263,9 @@ function ClientHome() {
   })
 
   const { data: transactions, isLoading: transactionsLoading } = useQuery({
-    queryKey: ['credits', 'history'],
+    queryKey: ['credits', 'history', user?.id, 5],
     queryFn: () => creditApi.getHistory(5),
+    refetchOnWindowFocus: true,
   })
 
   const upcomingReservationItems = upcomingReservations?.content ?? []

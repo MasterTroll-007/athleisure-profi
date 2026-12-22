@@ -23,6 +23,7 @@ export default defineConfig({
     outDir: 'dist',
     // Disable sourcemaps in production for security
     sourcemap: false,
+    license: { fileName: 'THIRD-PARTY-NOTICES.md' },
     rollupOptions: {
       output: {
         manualChunks: {

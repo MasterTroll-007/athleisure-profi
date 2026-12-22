@@ -123,6 +123,7 @@ data class CreateCreditPackageRequest(
 
     @field:DecimalMin("15.00", message = "Price must be at least 15 CZK")
     @field:DecimalMax("999999.99", message = "Price cannot exceed 999999.99")
+    @field:Digits(integer = 6, fraction = 2)
     val priceCzk: BigDecimal,
 
     val currency: String? = "CZK",
@@ -140,9 +141,11 @@ data class UpdateCreditPackageRequest(
     val nameCs: String? = null,
     val nameEn: String? = null,
     val description: String? = null,
+    @field:Min(1, message = "Credits must be at least 1")
     val credits: Int? = null,
     @field:DecimalMin("15.00", message = "Price must be at least 15 CZK")
     @field:DecimalMax("999999.99", message = "Price cannot exceed 999999.99")
+    @field:Digits(integer = 6, fraction = 2)
     val priceCzk: BigDecimal? = null,
     val currency: String? = null,
     val isActive: Boolean? = null,

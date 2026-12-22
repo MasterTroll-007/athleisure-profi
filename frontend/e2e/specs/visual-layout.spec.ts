@@ -4,6 +4,7 @@ import { resetE2eData } from '../fixtures/db'
 import {
   expectNoHorizontalOverflow,
   expectNoWrappedActionButtons,
+  navigateToSeededWeek,
   seedBrowserPreferences,
   uiLogin,
 } from '../fixtures/ui'
@@ -21,6 +22,7 @@ test('admin calendar keeps toolbar buttons and time grid visually stable', async
 
   const calendarPage = page.getByTestId('admin-calendar-page')
   await expect(calendarPage).toBeVisible()
+  await navigateToSeededWeek(page)
   await expect(page.locator('[data-testid="reservation-slot"]').first()).toBeVisible({ timeout: 15_000 })
   await expectNoHorizontalOverflow(page)
   await expectNoWrappedActionButtons(page)

@@ -141,7 +141,7 @@ export default function ClientDetail() {
     setValue: setCreditValue,
     watch: watchCredit,
     formState: { errors: creditErrors },
-  } = useForm<CreditForm>({
+  } = useForm<z.input<typeof creditSchema>, unknown, CreditForm>({
     resolver: zodResolver(creditSchema),
     defaultValues: {
       amount: 0,
@@ -156,7 +156,7 @@ export default function ClientDetail() {
     setValue: setMeasurementValue,
     watch: watchMeasurement,
     formState: { errors: measurementErrors },
-  } = useForm<MeasurementForm>({
+  } = useForm<z.input<typeof measurementSchema>, unknown, MeasurementForm>({
     resolver: zodResolver(measurementSchema),
     defaultValues: {
       date: new Date().toISOString().split('T')[0],

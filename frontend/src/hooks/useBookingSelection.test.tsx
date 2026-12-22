@@ -41,6 +41,18 @@ function adminSlot(): Slot {
   }
 }
 
+it('ignores a late note save when a different reservation is being edited', () => {
+  const { result } = renderHook(() => useAdminSlotSelection())
+  act(() => result.current.selectSlot({ ...adminSlot(), reservationId: 'r1' }))
+  const finishSave = result.current.applySavedNote
+  act(() => result.current.selectSlot({ ...adminSlot(), id: 'slot-2', reservationId: 'r2', note: 'Second' }))
+  act(() => result.current.editNote('Second draft'))
+  act(() => finishSave('r1', 'First'))
+
+  expect(result.current.selectedAdminSlot?.note).toBe('Second')
+  expect(result.current.noteDraft?.text).toBe('Second draft')
+})
+
 describe('booking training type selection', () => {
   it('auto-selects the first client booking training type so booking is not blocked', () => {
     const { result } = renderHook(() => useUserBooking())

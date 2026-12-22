@@ -20,8 +20,7 @@ const minutesBetween = (startTime: string, endTime: string, fallback: number) =>
 export function useAdminSlotSelection() {
   const [selectedAdminSlot, setSelectedAdminSlot] = useState<Slot | null>(null)
   const [deductCredits, setDeductCredits] = useState(false)
-  const [noteText, setNoteText] = useState('')
-  const [isEditingNote, setIsEditingNote] = useState(false)
+  const [noteDraft, setNoteDraft] = useState<{ reservationId: string; text: string } | null>(null)
   const [showCancelConfirm, setShowCancelConfirm] = useState(false)
   const [cancelWithRefund, setCancelWithRefund] = useState(true)
   const [reservationPricingItemId, setReservationPricingItemId] = useState<string | null>(null)
@@ -35,6 +34,7 @@ export function useAdminSlotSelection() {
   const [editPricingItemIds, setEditPricingItemIds] = useState<string[]>([])
 
   const [isRescheduling, setIsRescheduling] = useState(false)
+  const [dropTarget, setDropTarget] = useState<{ date: string; time: string }>()
   const [rescheduleDate, setRescheduleDate] = useState('')
   const [rescheduleTime, setRescheduleTime] = useState('')
   const [rescheduleDuration, setRescheduleDuration] = useState(60)
@@ -52,10 +52,10 @@ export function useAdminSlotSelection() {
   const [showTemplateModal, setShowTemplateModal] = useState(false)
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null)
 
-  const selectSlot = useCallback((slot: Slot) => {
+  const selectSlot = useCallback((slot: Slot, target?: { date: string; time: string }) => {
     setSelectedAdminSlot(slot)
-    setNoteText(slot.note || '')
-    setIsEditingNote(false)
+    setDropTarget(target)
+    setNoteDraft(null)
     setDeductCredits(false)
     setShowCancelConfirm(false)
     setCancelWithRefund(true)
@@ -66,14 +66,24 @@ export function useAdminSlotSelection() {
 
   const closeSlotModal = useCallback(() => {
     setSelectedAdminSlot(null)
-    setNoteText('')
-    setIsEditingNote(false)
+    setNoteDraft(null)
     setDeductCredits(false)
     setShowCancelConfirm(false)
     setCancelWithRefund(true)
     setReservationPricingItemId(null)
     setIsEditingSlot(false)
     setIsRescheduling(false)
+  }, [])
+
+  const editNote = useCallback((text: string) => {
+    const reservationId = selectedAdminSlot?.reservationId
+    if (reservationId) setNoteDraft({ reservationId, text })
+  }, [selectedAdminSlot])
+
+  const applySavedNote = useCallback((reservationId: string, note: string | null) => {
+    // The trainer may have opened another reservation while the save was pending.
+    setSelectedAdminSlot(current => current?.reservationId === reservationId ? { ...current, note } : current)
+    setNoteDraft(current => current?.reservationId === reservationId ? null : current)
   }, [])
 
   const startEditSlot = useCallback(() => {
@@ -94,15 +104,13 @@ export function useAdminSlotSelection() {
   }, [])
 
   const startReschedule = useCallback(() => {
-    setSelectedAdminSlot((current) => {
-      if (!current) return current
-      setRescheduleDate(current.date)
-      setRescheduleTime(current.startTime.substring(0, 5))
-      setRescheduleDuration(minutesBetween(current.startTime, current.endTime, current.durationMinutes))
-      setIsRescheduling(true)
-      return current
-    })
-  }, [])
+    if (!selectedAdminSlot) return
+    const { date, startTime, endTime, durationMinutes } = selectedAdminSlot
+    setRescheduleDate(dropTarget?.date ?? date)
+    setRescheduleTime(dropTarget?.time ?? startTime.substring(0, 5))
+    setRescheduleDuration(minutesBetween(startTime, endTime, durationMinutes))
+    setIsRescheduling(true)
+  }, [selectedAdminSlot, dropTarget])
 
   const cancelReschedule = useCallback(() => {
     setIsRescheduling(false)
@@ -146,8 +154,7 @@ export function useAdminSlotSelection() {
     // Slot selection state
     selectedAdminSlot,
     deductCredits,
-    noteText,
-    isEditingNote,
+    noteDraft,
     showCancelConfirm,
     cancelWithRefund,
     reservationPricingItemId,
@@ -176,8 +183,6 @@ export function useAdminSlotSelection() {
     // Setters
     setDeductCredits,
     setReservationPricingItemId,
-    setNoteText,
-    setIsEditingNote,
     setEditDate,
     setEditTime,
     setEditDuration,
@@ -196,6 +201,9 @@ export function useAdminSlotSelection() {
     // Actions
     selectSlot,
     closeSlotModal,
+    editNote,
+    cancelEditNote: () => setNoteDraft(null),
+    applySavedNote,
     openCancelConfirm,
     closeCancelConfirm,
     startEditSlot,

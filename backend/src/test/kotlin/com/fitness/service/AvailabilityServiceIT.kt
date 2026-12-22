@@ -2,6 +2,8 @@ package com.fitness.service
 
 import com.fitness.IntegrationTestBase
 import com.fitness.TestFixtures
+import com.fitness.dto.CreateReservationRequest
+import com.fitness.dto.UpdateSlotRequest
 import com.fitness.entity.Reservation
 import com.fitness.entity.Slot
 import com.fitness.entity.SlotStatus
@@ -10,8 +12,12 @@ import com.fitness.repository.ReservationRepository
 import com.fitness.repository.SlotRepository
 import com.fitness.repository.UserRepository
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.test.context.bean.override.mockito.MockitoBean
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -22,10 +28,12 @@ import java.util.UUID
 class AvailabilityServiceIT : IntegrationTestBase() {
 
     @Autowired private lateinit var availabilityService: AvailabilityService
+    @Autowired private lateinit var reservationService: ReservationService
     @Autowired private lateinit var slotService: SlotService
     @Autowired private lateinit var userRepository: UserRepository
     @Autowired private lateinit var slotRepository: SlotRepository
     @Autowired private lateinit var reservationRepository: ReservationRepository
+    @MockitoBean private lateinit var emailService: EmailService
 
     private fun createAdmin(
         adjacentBookingRequired: Boolean = true,
@@ -46,7 +54,7 @@ class AvailabilityServiceIT : IntegrationTestBase() {
     private fun createSlot(adminId: UUID, date: LocalDate, start: LocalTime, status: SlotStatus = SlotStatus.UNLOCKED): Slot =
         slotRepository.save(TestFixtures.slot(date = date, start = start, status = status, adminId = adminId))
 
-    private fun reserveSlot(user: User, slot: Slot) {
+    private fun reserveSlot(user: User, slot: Slot, status: String = "confirmed") {
         reservationRepository.save(
             Reservation(
                 userId = user.id!!,
@@ -54,6 +62,7 @@ class AvailabilityServiceIT : IntegrationTestBase() {
                 date = slot.date,
                 startTime = slot.startTime,
                 endTime = slot.endTime,
+                status = status,
                 creditsUsed = 1
             )
         )
@@ -65,6 +74,62 @@ class AvailabilityServiceIT : IntegrationTestBase() {
             .take(ReservationBookingRules.MIN_CLIENT_BOOKING_LEAD_HOURS.toInt() - 1)
             .map { now.plusHours(it).truncatedTo(ChronoUnit.MINUTES) }
             .first { !it.toLocalTime().isAfter(LocalTime.of(22, 30)) }
+    }
+
+    @Test
+    fun `group availability recognizes every participant and lets another client book the last place`() {
+        val adminId = createAdmin().id!!
+        val first = createClient(adminId)
+        val second = createClient(adminId)
+        val last = createClient(adminId)
+        val viewer = createClient(adminId)
+        val slot = slotRepository.save(TestFixtures.slot(adminId = adminId, capacity = 3))
+        reserveSlot(first, slot)
+        reserveSlot(second, slot)
+        reserveSlot(last, slot, "cancelled")
+
+        fun availability(client: User) =
+            availabilityService.getAvailableSlotsRange(slot.date, slot.date, client.id.toString()).single()
+
+        for (participant in listOf(first, second)) {
+            val own = availability(participant)
+            assertThat(own.isAvailable).isFalse()
+            assertThat(own.reservedByUserId).isEqualTo(participant.id.toString())
+        }
+        val open = availability(last)
+        assertThat(open.isAvailable).isTrue()
+        assertThat(open.reservedByUserId).isNull()
+        val blocked = userRepository.save(TestFixtures.user(trainerId = adminId, isBlocked = true))
+        assertThat(availability(blocked).isAvailable).isFalse()
+
+        reservationService.createReservation(
+            last.id.toString(),
+            CreateReservationRequest(
+                slotId = open.slotId, date = open.date,
+                startTime = slot.startTime.toString(), endTime = slot.endTime.toString()
+            )
+        )
+        val full = availability(viewer)
+        assertThat(full.isAvailable).isFalse()
+        assertThat(full.reservedByUserId).isEqualTo("00000000-0000-0000-0000-000000000000")
+        assertThat(availability(first).reservedByUserId).isEqualTo(first.id.toString())
+    }
+
+    @Test
+    fun `partial groups still respect lead time and blocked slots stay hidden`() {
+        val adminId = createAdmin(calendarStartHour = 0, calendarEndHour = 24).id!!
+        val client = createClient(adminId)
+        val soon = soonStartWithinClientLeadTime()
+        val group = slotRepository.save(
+            TestFixtures.slot(date = soon.toLocalDate(), start = soon.toLocalTime(), adminId = adminId, capacity = 2)
+        )
+        reserveSlot(createClient(adminId), group)
+        createSlot(adminId, group.date, group.endTime, SlotStatus.BLOCKED)
+
+        val visible = availabilityService.getAvailableSlots(group.date, client.id.toString()).single()
+        assertThat(visible.slotId).isEqualTo(group.id.toString())
+        assertThat(visible.isAvailable).isFalse()
+        assertThat(visible.reservedByUserId).isNull()
     }
 
     @Test
@@ -270,6 +335,65 @@ class AvailabilityServiceIT : IntegrationTestBase() {
         assertThat(lockedSlot.status).isEqualTo("locked")
         assertThat(lockedSlot.reservationId).isNotNull()
         assertThat(lockedSlot.cancelledAt).isEqualTo(cancelledAt.toString())
+    }
+
+    @Test
+    fun `admin cannot change the date or either time of a partially booked slot`() {
+        val adminId = createAdmin().id!!
+        val slot = slotRepository.save(TestFixtures.slot(adminId = adminId, capacity = 2))
+        reserveSlot(createClient(adminId), slot)
+        val original = slot.copy()
+
+        for (request in listOf(
+            UpdateSlotRequest(date = slot.date.plusDays(1).toString()),
+            UpdateSlotRequest(startTime = "10:15"),
+            UpdateSlotRequest(endTime = "11:15", note = "Should not be saved")
+        )) {
+            assertThatThrownBy { slotService.updateSlot(slot.id!!, request, adminId) }
+                .isInstanceOf(IllegalArgumentException::class.java)
+                .hasMessageContaining("reservation")
+            assertThat(slot).isEqualTo(original)
+        }
+    }
+
+    @Test
+    fun `admin can edit metadata with unchanged times and move a free slot`() {
+        val adminId = createAdmin().id!!
+        val booked = slotRepository.save(TestFixtures.slot(adminId = adminId, status = SlotStatus.RESERVED))
+        reserveSlot(createClient(adminId), booked)
+        val updated = slotService.updateSlot(
+            booked.id!!,
+            UpdateSlotRequest(date = booked.date.toString(), startTime = "10:00", endTime = "11:00", note = "Updated"),
+            adminId
+        )
+        assertThat(updated.note).isEqualTo("Updated")
+        assertThat(updated.currentBookings).isEqualTo(1)
+
+        val free = createSlot(adminId, booked.date, LocalTime.of(12, 0))
+        reserveSlot(createClient(adminId), free, "cancelled")
+        val targetDate = booked.date.plusDays(1)
+        val otherAdminId = createAdmin().id!!
+        val otherSlot = createSlot(otherAdminId, targetDate, LocalTime.of(14, 0))
+        reserveSlot(createClient(otherAdminId), otherSlot)
+        val moved = slotService.updateSlot(
+            free.id!!, UpdateSlotRequest(date = targetDate.toString(), startTime = "14:00", endTime = "14:45"), adminId
+        )
+        assertThat(moved.reservationId).isNull()
+        assertThat(moved.date).isEqualTo(targetDate.toString())
+        assertThat(moved.startTime).isEqualTo("14:00")
+        assertThat(moved.endTime).isEqualTo("14:45")
+        assertThat(moved.durationMinutes).isEqualTo(45)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["completed", "no_show"])
+    fun `recorded attendance prevents moving the slot`(status: String) {
+        val adminId = createAdmin().id!!
+        val slot = slotRepository.save(TestFixtures.slot(adminId = adminId, date = LocalDate.now().minusDays(1)))
+        reserveSlot(createClient(adminId), slot, status)
+        assertThatThrownBy { slotService.updateSlot(slot.id!!, UpdateSlotRequest(endTime = "11:15"), adminId) }
+            .isInstanceOf(IllegalArgumentException::class.java)
+            .hasMessageContaining("reservation")
     }
 
     @Test

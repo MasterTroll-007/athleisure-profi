@@ -1,8 +1,11 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { reservationApi, adminApi, authApi } from '@/services/api'
+import { reservationApi, adminApi } from '@/services/api'
+import { refreshAfterCreditChange } from './useCreditBalance'
 import { useToast } from '@/components/ui/Toast'
 import { useAuthStore } from '@/stores/authStore'
+import type { Slot } from '@/types/api'
+import { getApiErrorMessage } from '@/utils/errorUtils'
 
 interface UseCalendarMutationsOptions {
   onUserBookingSuccess?: () => void
@@ -10,13 +13,46 @@ interface UseCalendarMutationsOptions {
   onUserCancelError?: () => void
   onAdminSlotSuccess?: () => void
   onAdminReservationSuccess?: () => void
+  onAdminNoteSuccess?: (reservationId: string, note: string | null) => void
+}
+
+function refreshReservationBalance(queryClient: QueryClient, userId: string | undefined) {
+  refreshAfterCreditChange(queryClient, userId).catch(() => { /* retry on next navigation */ })
+}
+
+export function useCancelReservation(options: Pick<UseCalendarMutationsOptions, 'onUserCancelSuccess' | 'onUserCancelError'>) {
+  const { t } = useTranslation()
+  const { showToast } = useToast()
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: reservationApi.cancel,
+    onMutate: () => useAuthStore.getState().user,
+    onSuccess: ({ refundAmount }, _, before) => {
+      showToast('success', t('myReservations.cancelSuccess', { count: refundAmount }))
+      queryClient.invalidateQueries({ queryKey: ['reservations'] })
+      queryClient.invalidateQueries({ queryKey: ['myReservations'] })
+      queryClient.invalidateQueries({ queryKey: ['availableSlots'] })
+      queryClient.invalidateQueries({ queryKey: ['admin', 'slots'] })
+      const { user, updateUser } = useAuthStore.getState()
+      if (user?.role === 'client' && user === before) {
+        updateUser({ ...user, credits: user.credits + refundAmount })
+      }
+      refreshReservationBalance(queryClient, before?.id)
+      options.onUserCancelSuccess?.()
+    },
+    onError: (error) => {
+      showToast('error', getApiErrorMessage(error, t('errors.somethingWrong')))
+      options.onUserCancelError?.()
+    },
+  })
 }
 
 export function useCalendarMutations(options: UseCalendarMutationsOptions = {}) {
   const { t } = useTranslation()
   const { showToast } = useToast()
   const queryClient = useQueryClient()
-  const { user, updateUser } = useAuthStore()
+  const cancelReservationMutation = useCancelReservation(options)
 
   const invalidateCalendarQueries = () => {
     queryClient.invalidateQueries({ queryKey: ['availableSlots'] })
@@ -28,42 +64,19 @@ export function useCalendarMutations(options: UseCalendarMutationsOptions = {}) 
   // cost depends on the pricing item which the client does not know up front.
   // We refetch the user balance on success so the UI reflects the actual
   // post-deduction amount.
-  const refreshUser = () => {
-    authApi.getMe().then(userData => {
-      if (userData) updateUser(userData)
-    }).catch(() => { /* non-fatal — user state will refresh on next nav */ })
-  }
-
   const createReservationMutation = useMutation({
     mutationFn: reservationApi.create,
+    onMutate: () => useAuthStore.getState().user?.id,
     onSuccess: () => {
       showToast('success', t('reservation.success'))
       invalidateCalendarQueries()
-      refreshUser()
       options.onUserBookingSuccess?.()
     },
     onError: (error: { response?: { data?: { error?: string; message?: string } } }) => {
       showToast('error', error.response?.data?.error || error.response?.data?.message || t('errors.somethingWrong'))
       queryClient.invalidateQueries({ queryKey: ['user'] })
-      refreshUser()
     },
-  })
-
-  // User: Cancel reservation
-  const cancelReservationMutation = useMutation({
-    mutationFn: reservationApi.cancel,
-    onSuccess: (data) => {
-      showToast('success', t('myReservations.cancelSuccess'))
-      invalidateCalendarQueries()
-      if (user) {
-        updateUser({ ...user, credits: user.credits + data.refundAmount })
-      }
-      options.onUserCancelSuccess?.()
-    },
-    onError: (error: { response?: { data?: { message?: string } } }) => {
-      showToast('error', error.response?.data?.message || t('myReservations.cancelTooLate'))
-      options.onUserCancelError?.()
-    },
+    onSettled: (_data, _error, _variables, userId) => refreshReservationBalance(queryClient, userId),
   })
 
   // Admin: Create slot
@@ -163,7 +176,15 @@ export function useCalendarMutations(options: UseCalendarMutationsOptions = {}) 
   const updateNoteMutation = useMutation({
     mutationFn: ({ id, note }: { id: string; note: string | null }) =>
       adminApi.updateReservationNote(id, note),
-    onSuccess: () => {
+    onSuccess: (reservation, { id, note }) => {
+      const savedNote = reservation.note === undefined ? note : reservation.note
+      options.onAdminNoteSuccess?.(id, savedNote)
+      // Keep reopened slots current during the refetch. Previews share this key prefix.
+      queryClient.setQueriesData<Slot[]>({ queryKey: ['admin', 'slots'] }, slots =>
+        Array.isArray(slots)
+          ? slots.map(slot => slot.reservationId === id ? { ...slot, note: savedNote } : slot)
+          : undefined
+      )
       showToast('success', t('calendar.noteSaved'))
       queryClient.invalidateQueries({ queryKey: ['admin', 'slots'] })
     },

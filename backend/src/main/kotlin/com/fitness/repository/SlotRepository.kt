@@ -45,6 +45,8 @@ interface SlotRepository : JpaRepository<Slot, UUID> {
 
     fun findByDateAndStartTime(date: LocalDate, startTime: LocalTime): Slot?
 
+    // Lock on first read so a concurrent move cannot leave a stale managed slot in the transaction.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     fun findByDateAndStartTimeAndAdminId(date: LocalDate, startTime: LocalTime, adminId: UUID): Slot?
 
     fun findByDate(date: LocalDate): List<Slot>

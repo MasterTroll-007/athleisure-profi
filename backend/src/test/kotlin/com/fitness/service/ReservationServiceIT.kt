@@ -5,10 +5,14 @@ import com.fitness.TestFixtures
 import com.fitness.dto.AdminCreateReservationRequest
 import com.fitness.dto.AdminRescheduleReservationRequest
 import com.fitness.dto.CreateReservationRequest
+import com.fitness.dto.UpdateAdminSettingsRequest
+import com.fitness.entity.Reservation
 import com.fitness.entity.SlotPricingItem
 import com.fitness.entity.Slot
 import com.fitness.entity.SlotStatus
 import com.fitness.entity.User
+import com.fitness.repository.AuditLogRepository
+import com.fitness.repository.CreditTransactionRepository
 import com.fitness.repository.PricingItemRepository
 import com.fitness.repository.ReservationRepository
 import com.fitness.repository.SlotPricingItemRepository
@@ -17,15 +21,28 @@ import com.fitness.repository.TrainingLocationRepository
 import com.fitness.repository.UserRepository
 import jakarta.persistence.EntityManager
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import org.mockito.Mockito.mockingDetails
+import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.dao.PessimisticLockingFailureException
 import org.springframework.security.access.AccessDeniedException
+import org.springframework.test.context.bean.override.mockito.MockitoBean
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.annotation.Propagation
+import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 /**
  * Integration tests for credit deduction, booking constraints and the
@@ -34,6 +51,13 @@ import java.util.UUID
 class ReservationServiceIT : IntegrationTestBase() {
 
     @Autowired private lateinit var service: ReservationService
+    @Autowired private lateinit var slotService: SlotService
+    @Autowired private lateinit var adminSettingsService: AdminSettingsService
+    @Autowired private lateinit var cancellationPolicyService: CancellationPolicyService
+    @Autowired private lateinit var auditLogRepository: AuditLogRepository
+    @Autowired private lateinit var transactionManager: PlatformTransactionManager
+    @Autowired private lateinit var creditTransactionRepository: CreditTransactionRepository
+    @MockitoBean private lateinit var emailService: EmailService
     @Autowired private lateinit var userRepository: UserRepository
     @Autowired private lateinit var slotRepository: SlotRepository
     @Autowired private lateinit var trainingLocationRepository: TrainingLocationRepository
@@ -347,7 +371,180 @@ class ReservationServiceIT : IntegrationTestBase() {
     }
 
     @Test
-    fun `admin reschedule allows multiple reservations for same client on same day`() {
+    fun `opening settings and changing adjacent booking preserves full refunds on short notice`() {
+        val trainerId = createAdmin().id!!
+        val clientId = createClient(trainerId, credits = 0).id!!
+        val start = soonStartWithinClientLeadTime()
+        val slot = createSlot(trainerId, start.toLocalDate(), start.toLocalTime(), SlotStatus.RESERVED)
+        val booking = reservationRepository.save(Reservation(
+            userId = clientId, slotId = slot.id, date = slot.date, startTime = slot.startTime,
+            endTime = slot.endTime, creditsUsed = 3
+        ))
+
+        assertThat(cancellationPolicyService.getOrCreatePolicyForTrainer(trainerId).isActive).isFalse()
+        adminSettingsService.updateSettings(trainerId, UpdateAdminSettingsRequest(adjacentBookingRequired = false))
+        entityManager.flush()
+        entityManager.clear()
+        assertThat(cancellationPolicyService.getPolicyForTrainer(trainerId)).isNull()
+
+        val result = service.cancelReservation(clientId.toString(), booking.id.toString())
+        assertThat(result.policyApplied).isEqualTo("NO_POLICY")
+        assertThat(result.refundAmount).isEqualTo(3)
+        entityManager.flush()
+        entityManager.clear()
+        assertThat(userRepository.findById(clientId).orElseThrow().credits).isEqualTo(3)
+        assertThat(slotRepository.findById(slot.id!!).orElseThrow().status).isEqualTo(SlotStatus.UNLOCKED)
+    }
+
+    @Test
+    fun `trainer note edits preserve cancellation and the refunded group place`() {
+        val trainerId = createAdmin().id!!
+        val clientId = createClient(trainerId).id!!
+        val slot = createSlot(trainerId, capacity = 2)
+        val booking = service.adminCreateReservation(
+            createAdminReq(clientId.toString(), slot, deductCredits = true), trainerId.toString()
+        )
+        service.adminCreateReservation(createAdminReq(createClient(trainerId).id.toString(), slot), trainerId.toString())
+        service.adminCancelReservation(booking.id, true, trainerId.toString())
+        entityManager.flush()
+        entityManager.clear()
+        val cancelled = reservationRepository.findById(UUID.fromString(booking.id)).orElseThrow()
+        assertThat(cancelled.cancelledAt).isNotNull()
+        entityManager.clear()
+
+        val edited = service.updateReservationNote(booking.id, "Rebook later", trainerId.toString())
+        assertThat(edited.note).isEqualTo("Rebook later")
+        assertThat(edited.status).isEqualTo("cancelled")
+        assertThat(edited.cancelledAt).isEqualTo(cancelled.cancelledAt.toString())
+        entityManager.flush()
+        entityManager.clear()
+        val saved = reservationRepository.findById(cancelled.id!!).orElseThrow()
+        assertThat(saved.note).isEqualTo(edited.note)
+        assertThat(saved.status).isEqualTo("cancelled")
+        assertThat(saved.cancelledAt).isEqualTo(cancelled.cancelledAt)
+        assertThat(slotRepository.findById(slot.id!!).orElseThrow().status).isEqualTo(SlotStatus.UNLOCKED)
+        assertThat(reservationRepository.findConfirmedBySlotId(slot.id!!)).hasSize(1)
+        assertThat(creditTransactionRepository.findByUserIdOrderByCreatedAtDesc(clientId).map { it.amount })
+            .containsExactlyInAnyOrder(-1, 1)
+    }
+
+    @Test
+    fun `calendar cleanup keeps a slot already started in Prague and removes an empty future group`() {
+        val trainerId = createAdmin().id!!
+        val started = LocalDateTime.now(ReservationBookingRules.BOOKING_ZONE).minusMinutes(30)
+        val time = started.toLocalTime().truncatedTo(ChronoUnit.MINUTES).coerceAtMost(LocalTime.of(22, 59))
+        val past = createSlot(trainerId, started.toLocalDate(), time)
+        val future = createSlot(trainerId, started.toLocalDate().plusDays(2), time, capacity = 3)
+        // Pick a calendar window that excludes both slots regardless of the current hour.
+        val startHour = if (time.hour < 12) 14 else 6
+        val result = slotService.deleteFutureSlotsOutsideCalendarRange(trainerId, startHour, startHour + 1)
+
+        assertThat(result).isEqualTo(CalendarRangeCleanupResult(1, 0, 0))
+        assertThat(slotRepository.findById(past.id!!)).isPresent()
+        assertThat(slotRepository.findById(future.id!!)).isEmpty()
+    }
+
+    @Test
+    fun `deleting a group slot cancels every booking and refunds only paid places`() {
+        val adminId = createAdmin().id!!
+        val paying = createClient(adminId)
+        val guest = createClient(adminId)
+        val slot = createSlot(adminId, capacity = 2)
+        val paid = service.adminCreateReservation(
+            createAdminReq(paying.id.toString(), slot, deductCredits = true), adminId.toString()
+        )
+        service.adminCreateReservation(createAdminReq(guest.id.toString(), slot), adminId.toString())
+
+        slotService.deleteSlot(slot.id!!, adminId)
+        entityManager.flush()
+        entityManager.clear()
+
+        assertThat(slotRepository.findById(slot.id!!)).isEmpty
+        for (client in listOf(paying, guest)) {
+            assertThat(reservationRepository.findByUserId(client.id!!).single().status).isEqualTo("cancelled")
+            assertThat(userRepository.findById(client.id!!).orElseThrow().credits).isEqualTo(client.credits)
+        }
+        val entries = creditTransactionRepository.findByUserIdOrderByCreatedAtDesc(paying.id!!)
+        assertThat(entries.map { it.amount }).containsExactlyInAnyOrder(-1, 1)
+        assertThat(entries.single { it.type == "refund" }.referenceId.toString()).isEqualTo(paid.id)
+        assertThat(creditTransactionRepository.findByUserIdOrderByCreatedAtDesc(guest.id!!)).isEmpty()
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    fun `deleting an occupied slot does not wait on a booking holding the user lock`() {
+        // Commit just the fixtures so both transactions can see them.
+        val adminId = createAdmin().id!!
+        val userId = createClient(adminId).id!!
+        val slot = createSlot(adminId, capacity = 2)
+        val reservation = reservationRepository.save(
+            Reservation(
+                userId = userId, slotId = slot.id, date = slot.date, startTime = slot.startTime, endTime = slot.endTime
+            )
+        )
+        try {
+            TransactionTemplate(transactionManager).executeWithoutResult {
+                userRepository.findByIdForUpdate(userId)
+                val deletion = CompletableFuture.runAsync { slotService.deleteSlot(slot.id!!, adminId) }
+                assertThatThrownBy { deletion.get(5, TimeUnit.SECONDS) }
+                    .hasCauseInstanceOf(PessimisticLockingFailureException::class.java)
+                assertThat(slotRepository.findByIdForUpdate(slot.id!!)).isNotNull()
+            }
+            assertThat(reservationRepository.findById(reservation.id!!).orElseThrow().status).isEqualTo("confirmed")
+            assertThat(creditTransactionRepository.findByUserIdOrderByCreatedAtDesc(userId)).isEmpty()
+        } finally {
+            reservationRepository.deleteById(reservation.id!!)
+            slotRepository.deleteById(slot.id!!)
+            userRepository.deleteById(userId)
+            userRepository.deleteById(adminId)
+        }
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    fun `calendar cleanup emails clients only after the whole update commits`() {
+        val adminId = createAdmin().id!!
+        val clients = List(2) { createClient(adminId) }
+        val slots = listOf(7, 8).map { createSlot(adminId, start = LocalTime.of(it, 0)) }
+        val reservations = slots.zip(clients) { slot, client ->
+            reservationRepository.save(
+                Reservation(
+                    userId = client.id!!, slotId = slot.id, date = slot.date,
+                    startTime = slot.startTime, endTime = slot.endTime
+                )
+            )
+        }
+        val request = UpdateAdminSettingsRequest(calendarStartHour = 12)
+        val transaction = TransactionTemplate(transactionManager)
+        try {
+            // The earlier slot is cancelled before the later one hits the held user lock.
+            transaction.executeWithoutResult {
+                userRepository.findByIdForUpdate(clients[1].id!!)
+                val update = CompletableFuture.runAsync { adminSettingsService.updateSettings(adminId, request) }
+                assertThatThrownBy { update.get(5, TimeUnit.SECONDS) }
+                    .hasCauseInstanceOf(PessimisticLockingFailureException::class.java)
+            }
+            verifyNoInteractions(emailService)
+            assertThat(reservationRepository.findAllById(reservations.map { it.id!! }).map { it.status })
+                .containsExactly("confirmed", "confirmed")
+
+            transaction.executeWithoutResult {
+                adminSettingsService.updateSettings(adminId, request)
+                verifyNoInteractions(emailService)
+            }
+            assertThat(mockingDetails(emailService).invocations.map { it.arguments.first() })
+                .containsExactlyInAnyOrder(clients[0].email, clients[1].email)
+        } finally {
+            reservationRepository.deleteAllById(reservations.map { it.id!! })
+            slotRepository.deleteAllById(slots.map { it.id!! })
+            auditLogRepository.deleteAll(auditLogRepository.findAll().filter { it.adminId == adminId })
+            userRepository.deleteAllById(clients.map { it.id!! } + adminId)
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `admin reschedule allows multiple reservations for same client on same day`(byId: Boolean) {
         val admin = createAdmin(adjacentBookingRequired = false)
         val user = createClient(admin.id!!)
         val date = LocalDate.now().plusDays(7)
@@ -367,7 +564,7 @@ class ReservationServiceIT : IntegrationTestBase() {
         val moved = service.adminRescheduleReservation(
             reservationId = reservationToMove.id,
             request = AdminRescheduleReservationRequest(
-                targetSlotId = targetSlot.id!!.toString(),
+                targetSlotId = if (byId) targetSlot.id!!.toString() else null,
                 date = date.toString(),
                 startTime = targetSlot.startTime.toString(),
                 endTime = targetSlot.endTime.toString(),
@@ -377,6 +574,9 @@ class ReservationServiceIT : IntegrationTestBase() {
         )
 
         assertThat(moved.slotId).isEqualTo(targetSlot.id!!.toString())
+        assertThat(moved.date).isEqualTo(targetSlot.date.toString())
+        assertThat(moved.startTime).isEqualTo(targetSlot.startTime.toString())
+        assertThat(moved.endTime).isEqualTo(targetSlot.endTime.toString())
         assertThat(reservationRepository.findByUserId(user.id!!).filter { it.status == "confirmed" }).hasSize(2)
     }
 

@@ -16,7 +16,7 @@ const packageSchema = z.object({
   nameEn: z.string().optional(),
   description: z.string().optional(),
   credits: z.coerce.number().min(1),
-  priceCzk: z.coerce.number().min(15, 'admin.minimumPackagePrice'),
+  priceCzk: z.coerce.number().min(15),
   isActive: z.boolean().default(true),
   highlightType: z.enum(['NONE', 'BEST_SELLER', 'BEST_VALUE']).default('NONE'),
   isBasic: z.boolean().default(false),
@@ -54,7 +54,7 @@ export default function Pricing() {
     reset,
     control,
     formState: { errors },
-  } = useForm<PackageForm>({
+  } = useForm<z.input<typeof packageSchema>, unknown, PackageForm>({
     resolver: zodResolver(packageSchema),
     defaultValues: {
       credits: 1,
@@ -407,14 +407,15 @@ export default function Pricing() {
               label={t('admin.creditsLabel')}
               type="number"
               {...register('credits')}
-              error={errors.credits?.message}
+              error={errors.credits && t('admin.minimumPackageCredits')}
             />
             <Input
               label={t('admin.priceCzk')}
               type="number"
               min={15}
+              step="0.01"
               {...register('priceCzk')}
-              error={errors.priceCzk?.message ? t(errors.priceCzk.message) : undefined}
+              error={errors.priceCzk && t('admin.minimumPackagePrice')}
             />
           </div>
 

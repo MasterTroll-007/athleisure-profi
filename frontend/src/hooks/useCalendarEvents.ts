@@ -13,6 +13,7 @@ import {
   readableTextOn,
 } from '@/utils/color'
 import { useThemeStore } from '@/stores/themeStore'
+import { hasActiveBooking } from '@/utils/reservation'
 
 interface UseCalendarEventsOptions {
   isAdmin: boolean
@@ -41,9 +42,6 @@ const getReservedAdminSlotTitle = (slot: Slot, fallback: string) => {
 
 const getSingleLineAdminSlotTitle = (slot: Slot, fallback: string) =>
   getReservedAdminSlotTitle(slot, fallback).replace(/\s+/g, ' ')
-
-const hasActiveBooking = (slot: Slot) =>
-  Boolean(slot.reservationId || slot.assignedUserId || slot.currentBookings > 0)
 
 const getDisplayStatus = (slot: Slot) =>
   slot.status === 'reserved' && !hasActiveBooking(slot) ? 'unlocked' : slot.status

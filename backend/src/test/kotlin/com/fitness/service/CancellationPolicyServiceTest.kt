@@ -1,5 +1,6 @@
 package com.fitness.service
 
+import com.fitness.controller.admin.AdminCancellationPolicyController
 import com.fitness.dto.UpdateCancellationPolicyRequest
 import com.fitness.entity.CancellationPolicy
 import com.fitness.entity.Reservation
@@ -8,10 +9,14 @@ import com.fitness.entity.SlotStatus
 import com.fitness.repository.CancellationPolicyRepository
 import com.fitness.repository.ReservationRepository
 import com.fitness.repository.SlotRepository
+import com.fitness.security.UserPrincipal
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.time.LocalDate
 import java.time.LocalTime
 import java.util.Optional
@@ -22,24 +27,67 @@ class CancellationPolicyServiceTest {
     private val reservationRepository = mockk<ReservationRepository>()
     private val slotRepository = mockk<SlotRepository>()
     private val service = CancellationPolicyService(cancellationPolicyRepository, reservationRepository, slotRepository)
+    private val controller = AdminCancellationPolicyController(service)
 
-    @Test
-    fun `get or create returns existing policy or saves default policy`() {
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `GET preserves the trainer's saved policy without writing`(active: Boolean) {
         val trainerId = UUID.randomUUID()
-        val existing = policy(trainerId, fullRefundHours = 48)
+        val existing = policy(trainerId, fullRefundHours = 48, partialRefundHours = 8, partialRefundPercentage = 60)
+            .copy(isActive = active)
         every { cancellationPolicyRepository.findByTrainerId(trainerId) } returns existing
 
-        assertThat(service.getOrCreatePolicyForTrainer(trainerId).fullRefundHours).isEqualTo(48)
+        val result = controller.getCancellationPolicy(principal(trainerId)).body!!
 
-        val newTrainerId = UUID.randomUUID()
-        every { cancellationPolicyRepository.findByTrainerId(newTrainerId) } returns null
+        assertThat(result.id).isEqualTo(existing.id.toString())
+        assertThat(result.isActive).isEqualTo(active)
+        assertThat(result.fullRefundHours).isEqualTo(48)
+        assertThat(result.partialRefundHours).isEqualTo(8)
+        assertThat(result.partialRefundPercentage).isEqualTo(60)
+        verify(exactly = 0) { cancellationPolicyRepository.save(any()) }
+    }
+
+    @Test
+    fun `GET returns an inactive draft without creating a policy`() {
+        val trainerId = UUID.randomUUID()
+        every { cancellationPolicyRepository.findByTrainerId(trainerId) } returns null
+
+        val draft = controller.getCancellationPolicy(principal(trainerId)).body!!
+
+        assertThat(draft.id).isEqualTo(UUID(0, 0).toString())
+        assertThat(draft.fullRefundHours).isEqualTo(24)
+        assertThat(draft.noRefundHours).isZero()
+        assertThat(draft.partialRefundHours).isNull()
+        assertThat(draft.partialRefundPercentage).isNull()
+        assertThat(draft.isActive).isFalse()
+        verify(exactly = 0) { cancellationPolicyRepository.save(any()) }
+    }
+
+    @Test
+    fun `first policy save keeps the draft inactive unless explicitly enabled`() {
+        val trainerId = UUID.randomUUID()
+        val policyId = UUID.randomUUID()
+        every { cancellationPolicyRepository.findByTrainerId(trainerId) } returns null
+        every { cancellationPolicyRepository.save(any()) } answers { firstArg<CancellationPolicy>().copy(id = policyId) }
+
+        val saved = service.updatePolicy(trainerId, UpdateCancellationPolicyRequest(fullRefundHours = 36))
+
+        assertThat(saved.id).isEqualTo(policyId.toString())
+        assertThat(saved.fullRefundHours).isEqualTo(36)
+        assertThat(saved.isActive).isFalse()
+        verify { cancellationPolicyRepository.save(match { it.trainerId == trainerId && !it.isActive }) }
+    }
+
+    @Test
+    fun `enabling the unsaved policy uses the displayed hours`() {
+        val trainerId = UUID.randomUUID()
+        every { cancellationPolicyRepository.findByTrainerId(trainerId) } returns null
         every { cancellationPolicyRepository.save(any()) } answers { firstArg() }
 
-        val created = service.getOrCreatePolicyForTrainer(newTrainerId)
+        val enabled = service.updatePolicy(trainerId, UpdateCancellationPolicyRequest(isActive = true))
 
-        assertThat(created.fullRefundHours).isEqualTo(24)
-        assertThat(created.noRefundHours).isEqualTo(0)
-        assertThat(created.isActive).isTrue()
+        assertThat(enabled.fullRefundHours).isEqualTo(24)
+        assertThat(enabled.isActive).isTrue()
     }
 
     @Test
@@ -143,6 +191,8 @@ class CancellationPolicyServiceTest {
 
         assertThat(service.getTrainerIdForReservation(reservationId)).isEqualTo(trainerId)
     }
+
+    private fun principal(trainerId: UUID) = UserPrincipal(trainerId.toString(), "admin@example.test", "admin")
 
     private fun policy(
         trainerId: UUID,

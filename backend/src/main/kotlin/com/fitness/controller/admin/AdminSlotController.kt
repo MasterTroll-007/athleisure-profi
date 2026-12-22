@@ -6,6 +6,7 @@ import com.fitness.service.AuditService
 import com.fitness.service.SlotService
 import com.fitness.service.TemplateService
 import jakarta.validation.Valid
+import org.springframework.dao.PessimisticLockingFailureException
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.security.access.prepost.PreAuthorize
@@ -89,6 +90,8 @@ class AdminSlotController(
             slotService.deleteSlot(UUID.fromString(id), UUID.fromString(principal.userId))
             auditService.logSlotDeleted(principal.userId, principal.email, id)
             ResponseEntity.ok(mapOf("message" to "Slot deleted"))
+        } catch (_: PessimisticLockingFailureException) {
+            ResponseEntity.status(HttpStatus.CONFLICT).body(mapOf("error" to "Slot is being updated. Please retry."))
         } catch (e: IllegalArgumentException) {
             ResponseEntity.status(HttpStatus.NOT_FOUND).body(mapOf("error" to e.message))
         }
@@ -136,6 +139,8 @@ class AdminSlotController(
             try {
                 slotService.deleteSlot(UUID.fromString(slotId), adminId)
                 deleted++
+            } catch (_: PessimisticLockingFailureException) {
+                // As with missing slots, omit busy slots from the number deleted.
             } catch (_: IllegalArgumentException) { }
         }
         auditService.logSlotDeleted(principal.userId, principal.email, "bulk:$deleted")

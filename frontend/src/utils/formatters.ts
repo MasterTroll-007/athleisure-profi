@@ -46,8 +46,8 @@ export function formatCurrency(amount: number, currency = 'CZK'): string {
   return new Intl.NumberFormat('cs-CZ', {
     style: 'currency',
     currency,
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
+    minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
+    maximumFractionDigits: 2,
   }).format(amount)
 }
 

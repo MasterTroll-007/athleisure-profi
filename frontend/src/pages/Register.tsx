@@ -25,7 +25,7 @@ const registerSchema = z
     firstName: z.string().optional(),
     lastName: z.string().optional(),
     phone: z.string().optional(),
-    acceptTerms: z.literal(true, { errorMap: () => ({ message: 'Required' }) }),
+    acceptTerms: z.literal(true, { error: 'Required' }),
   })
   .refine((data) => data.password === data.confirmPassword, {
     message: "Passwords don't match",

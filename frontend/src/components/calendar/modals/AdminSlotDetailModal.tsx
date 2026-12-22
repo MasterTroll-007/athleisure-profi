@@ -7,6 +7,7 @@ import { WorkoutLogModal } from './WorkoutLogModal'
 import { TrainingTypeAccordion } from './TrainingTypeAccordion'
 import { WorkoutExerciseSummaryTable } from '@/components/workouts/WorkoutExerciseSummaryTable'
 import { adminApi, locationsApi } from '@/services/api'
+import { hasActiveBooking } from '@/utils/reservation'
 import type { Slot, User, PricingItem } from '@/types/api'
 
 const SLOT_DURATION_MAX_MINUTES = 480
@@ -51,8 +52,9 @@ interface AdminSlotDetailModalProps {
   rescheduleDate: string
   rescheduleTime: string
   rescheduleDuration: number
+  onStartReschedule: () => void
   onCancelReschedule: () => void
-  onSaveReschedule: (date: string, time: string, duration: number) => void
+  onSaveReschedule: (reservationId: string) => void
   onRescheduleDateChange: (date: string) => void
   onRescheduleTimeChange: (time: string) => void
   onRescheduleDurationChange: (duration: number) => void
@@ -113,6 +115,7 @@ export function AdminSlotDetailModal({
   rescheduleDate,
   rescheduleTime,
   rescheduleDuration,
+  onStartReschedule,
   onCancelReschedule,
   onSaveReschedule,
   onRescheduleDateChange,
@@ -137,6 +140,7 @@ export function AdminSlotDetailModal({
 }: AdminSlotDetailModalProps) {
   const { t, i18n } = useTranslation()
   const [isWorkoutLogOpen, setIsWorkoutLogOpen] = useState(false)
+  const [moveReservationId, setMoveReservationId] = useState<string | null>(null)
 
   const formatSlotTime = (time: string) => time.substring(0, 5)
 
@@ -147,7 +151,23 @@ export function AdminSlotDetailModal({
     enabled: isOpen && isEditingSlot,
   })
   const activeLocations = locations?.filter((l) => l.isActive) || []
-  const reservationId = slot?.reservationId ?? null
+  const reservationId = slot?.status === 'reserved' ? slot.reservationId : null
+  const hasActiveReservation = !!slot && hasActiveBooking(slot)
+
+  // The slot summary can include completed bookings. Only the preview lists
+  // confirmed reservations by slot ID, including every group participant.
+  const { data: preview, isFetching, isError } = useQuery({
+    queryKey: ['admin', 'slots', 'cancellation-preview', slot?.id],
+    queryFn: () => adminApi.getSlotCancellationPreview(slot!.id),
+    enabled: isOpen && hasActiveReservation,
+    gcTime: 0,
+  })
+  const participants = preview && preview.slotId === slot?.id && !isFetching && !isError
+    ? preview.affectedReservations
+    : []
+  const selectedBooking = participants.find(booking =>
+    booking.reservationId === moveReservationId && (booking.userName || booking.userEmail)
+  )
 
   const { data: workoutLog } = useQuery({
     queryKey: ['admin', 'reservation', reservationId, 'workout'],
@@ -157,7 +177,6 @@ export function AdminSlotDetailModal({
   const workoutExerciseCount = workoutLog?.exercises?.filter((exercise) => exercise.name.trim().length > 0).length ?? 0
   const workoutHasContent = workoutExerciseCount > 0 || !!workoutLog?.notes?.trim()
 
-  const hasActiveReservation = !!slot && Boolean(slot.reservationId || slot.assignedUserId || slot.currentBookings > 0)
   const displayStatus = slot?.status === 'reserved' && !hasActiveReservation ? 'unlocked' : slot?.status
   // Cancelled slots keep the cancelled reservation context, but the slot
   // itself is free again and must remain editable. A stale "reserved" slot
@@ -180,17 +199,18 @@ export function AdminSlotDetailModal({
     >
       {slot && (
         <div className="space-y-4">
-          {/* Edit form (only for slots without an active reservation) */}
+          {/* Partially booked groups can still change location and pricing. */}
           {isEditingSlot && canEdit ? (
             <>
               <div className="grid grid-cols-2 gap-3">
-                <DatePicker label={t('calendar.date')} value={editDate} onChange={onEditDateChange} />
-                <TimePicker label={t('calendar.time')} value={editTime} onChange={onEditTimeChange} />
+                <DatePicker label={t('calendar.date')} value={editDate} onChange={onEditDateChange} disabled={hasActiveReservation} />
+                <TimePicker label={t('calendar.time')} value={editTime} onChange={onEditTimeChange} disabled={hasActiveReservation} />
               </div>
               <DurationPicker
                 label={t('calendar.duration')}
                 value={editDuration}
                 onChange={onEditDurationChange}
+                disabled={hasActiveReservation}
                 min={15}
                 max={SLOT_DURATION_MAX_MINUTES}
                 minuteStep={15}
@@ -297,7 +317,7 @@ export function AdminSlotDetailModal({
                           : t('calendar.available')}
                   </Badge>
                 </div>
-                {canEdit && (
+                {canEdit && !isRescheduling && (
                   <Button
                     variant="secondary"
                     size="sm"
@@ -311,11 +331,33 @@ export function AdminSlotDetailModal({
             </>
           )}
 
-          {/* Reserved slot section */}
-          {!isEditingSlot && slot.status === 'reserved' && slot.reservationId && (
+          {!isEditingSlot && hasActiveReservation && (
             <>
+              {participants.length === 0 && (
+                <p role="status" className="text-sm text-neutral-500 dark:text-neutral-400">
+                  {isFetching ? t('common.loading') : isError ? t('calendar.rescheduleLoadError') : t('calendar.noConfirmedReservations')}
+                </p>
+              )}
               {isRescheduling ? (
                 <div className="space-y-3 p-3 rounded-lg bg-neutral-50 dark:bg-dark-surface border border-neutral-200 dark:border-neutral-700">
+                  <fieldset className="min-w-0 space-y-2" disabled={isReschedulingReservation}>
+                    <legend className="text-sm font-medium">{t('calendar.rescheduleParticipant')}</legend>
+                    {participants.map(booking => (
+                      <label key={booking.reservationId} className="flex items-center gap-2 text-sm">
+                        <input
+                          type="radio"
+                          name="rescheduleParticipant"
+                          disabled={!booking.userName && !booking.userEmail}
+                          checked={booking === selectedBooking}
+                          onChange={() => setMoveReservationId(booking.reservationId)}
+                        />
+                        <span className="break-all">
+                          {booking.userName || booking.userEmail || t('calendar.unknown')}
+                          {booking.userName && booking.userEmail && booking.userName !== booking.userEmail && ` (${booking.userEmail})`}
+                        </span>
+                      </label>
+                    ))}
+                  </fieldset>
                   <div className="grid grid-cols-2 gap-3">
                     <DatePicker label={t('calendar.date')} value={rescheduleDate} onChange={onRescheduleDateChange} />
                     <TimePicker label={t('calendar.time')} value={rescheduleTime} onChange={onRescheduleTimeChange} />
@@ -332,16 +374,36 @@ export function AdminSlotDetailModal({
                     {t('calendar.rescheduleCreatesSlot', 'Pokud v cílovém čase není slot, vytvoří se automaticky podle původního slotu.')}
                   </p>
                   <div className="flex flex-col-reverse gap-2 sm:flex-row">
-                    <Button variant="secondary" className="flex-1" onClick={onCancelReschedule}>
+                    <Button variant="secondary" className="flex-1" onClick={onCancelReschedule} disabled={isReschedulingReservation}>
                       {t('common.cancel')}
                     </Button>
-                    <Button className="flex-1" onClick={() => onSaveReschedule(rescheduleDate, rescheduleTime, rescheduleDuration)} isLoading={isReschedulingReservation}>
+                    <Button
+                      className="flex-1"
+                      disabled={!selectedBooking}
+                      onClick={() => selectedBooking && onSaveReschedule(selectedBooking.reservationId)}
+                      isLoading={isReschedulingReservation}
+                    >
                       {t('common.save')}
                     </Button>
                   </div>
                 </div>
-              ) : null}
+              ) : participants.length > 0 && (
+                <Button
+                  className="w-full"
+                  onClick={() => {
+                    setMoveReservationId(participants.length === 1 ? participants[0].reservationId : null)
+                    onStartReschedule()
+                  }}
+                >
+                  {t('calendar.rescheduleReservation')}
+                </Button>
+              )}
+            </>
+          )}
 
+          {/* Reserved slot section */}
+          {!isEditingSlot && !isRescheduling && slot.status === 'reserved' && slot.reservationId && (
+            <>
               <div className="p-3 rounded-lg bg-blue-50 dark:bg-blue-900/20">
                 <p className="text-sm text-neutral-500 dark:text-neutral-400 mb-1">
                   {t('calendar.reservationInfo')}
@@ -361,13 +423,14 @@ export function AdminSlotDetailModal({
                   <div className="space-y-2">
                     <Textarea
                       value={noteText}
+                      disabled={isNoteSaving}
                       onChange={(e) => onNoteChange(e.target.value)}
                       placeholder={t('calendar.writeNote')}
                       className="resize-none"
                       rows={3}
                     />
                     <div className="flex flex-col-reverse gap-2 sm:flex-row">
-                      <Button variant="secondary" size="sm" className="flex-1" onClick={onCancelEditNote}>
+                      <Button variant="secondary" size="sm" className="flex-1" onClick={onCancelEditNote} disabled={isNoteSaving}>
                         {t('common.cancel')}
                       </Button>
                       <Button size="sm" className="flex-1" onClick={onSaveNote} isLoading={isNoteSaving}>
@@ -467,7 +530,7 @@ export function AdminSlotDetailModal({
           )}
 
           {/* Bookable slot actions */}
-          {!isEditingSlot && (slot.status === 'locked' || slot.status === 'unlocked' || slot.status === 'cancelled' || (slot.status === 'reserved' && !hasActiveReservation)) && (
+          {!isEditingSlot && !isRescheduling && canEdit && (
             <div className="pt-2 space-y-3">
               {selectedUser ? (
                 <>

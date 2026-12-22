@@ -32,7 +32,7 @@ class PaymentMapper(
             currency = payment.currency,
             state = mapStripeStatusToLegacy(payment.status),
             creditPackageId = payment.creditPackageId?.toString(),
-            creditPackageName = creditPackage?.nameCs,
+            creditPackageName = payment.packageDisplayName(creditPackage),
             createdAt = payment.createdAt.toString(),
             updatedAt = payment.updatedAt.toString()
         )
@@ -83,6 +83,7 @@ class PaymentMapper(
         return when (stripeStatus.lowercase()) {
             "completed" -> "PAID"
             "pending" -> "CREATED"
+            "processing" -> "PAYMENT_METHOD_CHOSEN"
             "expired" -> "TIMEOUTED"
             "refunded" -> "REFUNDED"
             else -> stripeStatus.uppercase()

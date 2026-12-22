@@ -144,4 +144,19 @@ interface ReservationRepository : JpaRepository<Reservation, UUID> {
 
     @Query("SELECT r FROM Reservation r WHERE r.slotId = :slotId AND r.status = 'confirmed'")
     fun findConfirmedBySlotId(slotId: UUID): List<Reservation>
+
+    fun existsBySlotIdAndStatusNot(slotId: UUID, status: String): Boolean
+
+    // Booking takes the user lock first, cancellation and rescheduling take the reservation
+    // lock first. While holding the slot, never wait on either or skip a refund.
+    @Query(
+        value = """
+            SELECT r.* FROM reservations r
+            JOIN users u ON u.id = r.user_id
+            WHERE r.slot_id = :slotId AND r.status = 'confirmed'
+            FOR UPDATE OF r, u NOWAIT
+        """,
+        nativeQuery = true
+    )
+    fun findConfirmedForSlotDeletion(slotId: UUID): List<Reservation>
 }
