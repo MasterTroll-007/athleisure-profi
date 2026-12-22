@@ -16,8 +16,8 @@ jobs:
     needs: ci
     runs-on: ubuntu-latest
     outputs:
-      backend: jveselka/fitness-backend@${{ steps.backend.outputs.digest }}
-      frontend: jveselka/fitness-frontend@${{ steps.frontend.outputs.digest }}
+      backend_digest: ${{ steps.backend.outputs.digest }}
+      frontend_digest: ${{ steps.frontend.outputs.digest }}
 
     steps:
       - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
@@ -55,12 +55,15 @@ jobs:
     name: Security Scan
     runs-on: ubuntu-latest
     needs: build-and-push
+    env:
+      BACKEND_IMAGE: jveselka/fitness-backend@${{ needs.build-and-push.outputs.backend_digest }}
+      FRONTEND_IMAGE: jveselka/fitness-frontend@${{ needs.build-and-push.outputs.frontend_digest }}
 
     steps:
       - name: Scan backend image (block on HIGH or CRITICAL)
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
         with:
-          image-ref: ${{ needs.build-and-push.outputs.backend }}
+          image-ref: ${{ env.BACKEND_IMAGE }}
           format: table
           exit-code: 1
           severity: HIGH,CRITICAL
@@ -69,7 +72,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
         with:
-          image-ref: ${{ needs.build-and-push.outputs.frontend }}
+          image-ref: ${{ env.FRONTEND_IMAGE }}
           format: table
           exit-code: 1
           severity: HIGH,CRITICAL
@@ -81,12 +84,9 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Promote both scanned images to latest
-        env:
-          BACKEND: ${{ needs.build-and-push.outputs.backend }}
-          FRONTEND: ${{ needs.build-and-push.outputs.frontend }}
         run: |
-          docker buildx imagetools create --prefer-index=false -t jveselka/fitness-backend:latest "$BACKEND"
-          docker buildx imagetools create --prefer-index=false -t jveselka/fitness-frontend:latest "$FRONTEND"
+          docker buildx imagetools create --prefer-index=false -t jveselka/fitness-backend:latest "$BACKEND_IMAGE"
+          docker buildx imagetools create --prefer-index=false -t jveselka/fitness-frontend:latest "$FRONTEND_IMAGE"
 
   deploy:
     name: Deploy to Server
