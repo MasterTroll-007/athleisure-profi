@@ -12,7 +12,7 @@ data class PageDTO<T>(
     val hasPrevious: Boolean
 )
 
-fun <T, R> Page<T>.toPageDTO(mapper: (T) -> R): PageDTO<R> = PageDTO(
+fun <T : Any, R> Page<T>.toPageDTO(mapper: (T) -> R): PageDTO<R> = PageDTO(
     content = content.map(mapper),
     totalElements = totalElements,
     totalPages = totalPages,
@@ -22,4 +22,4 @@ fun <T, R> Page<T>.toPageDTO(mapper: (T) -> R): PageDTO<R> = PageDTO(
     hasPrevious = hasPrevious()
 )
 
-fun <T> Page<T>.toPageDTO(): PageDTO<T> = toPageDTO { it }
+fun <T : Any> Page<T>.toPageDTO(): PageDTO<T> = toPageDTO { it }

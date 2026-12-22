@@ -1,10 +1,11 @@
-FROM gradle:8.5-jdk17-alpine AS builder
+FROM eclipse-temurin:17-jdk-alpine AS builder
 
 WORKDIR /app
-COPY build.gradle.kts settings.gradle.kts ./
+COPY gradlew build.gradle.kts settings.gradle.kts ./
+COPY gradle/wrapper ./gradle/wrapper
 COPY src ./src
 
-RUN gradle bootJar --no-daemon
+RUN sed -i 's/\r$//' gradlew && sh ./gradlew bootJar --no-daemon
 
 FROM eclipse-temurin:17.0.14_7-jre-alpine
 RUN apk upgrade --no-cache

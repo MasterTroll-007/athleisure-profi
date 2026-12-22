@@ -118,6 +118,7 @@ jobs:
         run: npx playwright install --with-deps chromium firefox webkit
 
       - name: Start local Docker stack
+        id: stack
         run: docker compose -f docker-compose.local.yml up -d --build
 
       - name: Wait for backend
@@ -147,6 +148,35 @@ jobs:
             frontend/playwright-report
             frontend/test-results
           retention-days: 7
+
+      - name: Resolve local application images
+        id: images
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.stack.outcome == 'success' }}
+        run: |
+          for service in backend frontend; do
+            container=$(docker compose -f docker-compose.local.yml ps -aq "$service")
+            image=$(docker inspect -f '{{.Config.Image}}' "$container")
+            test -n "$image"
+            echo "$service=$image" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Scan backend image (block on HIGH or CRITICAL)
+        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        with:
+          image-ref: ${{ steps.images.outputs.backend }}
+          format: table
+          exit-code: 1
+          severity: HIGH,CRITICAL
+
+      - name: Scan frontend image (block on HIGH or CRITICAL)
+        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        with:
+          image-ref: ${{ steps.images.outputs.frontend }}
+          format: table
+          exit-code: 1
+          severity: HIGH,CRITICAL
 
       - name: Stop local Docker stack
         if: always()
