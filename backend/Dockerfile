@@ -1,4 +1,4 @@
-FROM eclipse-temurin:17-jdk-alpine AS builder
+FROM eclipse-temurin:17.0.21.1_2-jdk-alpine-3.24 AS builder
 
 WORKDIR /app
 COPY gradlew build.gradle.kts settings.gradle.kts ./
@@ -7,7 +7,7 @@ COPY src ./src
 
 RUN sed -i 's/\r$//' gradlew && sh ./gradlew bootJar --no-daemon
 
-FROM eclipse-temurin:17.0.14_7-jre-alpine
+FROM eclipse-temurin:17.0.21.1_2-jre-alpine-3.24
 RUN apk upgrade --no-cache
 
 WORKDIR /app
