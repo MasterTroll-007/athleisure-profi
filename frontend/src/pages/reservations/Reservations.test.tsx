@@ -85,6 +85,9 @@ describe('Client cancellation', () => {
         reservation: { ...booking, status: 'cancelled' },
         refundAmount: 1, refundPercentage: 25, policyApplied: 'PARTIAL_REFUND',
       })),
+      http.get('/api/credits/balance', () => HttpResponse.json({
+        userId: fakeClientUser.id, balance: fakeClientUser.credits + 1,
+      })),
     )
     const user = userEvent.setup()
     renderWithProviders(<ToastProvider><MyReservations /></ToastProvider>)

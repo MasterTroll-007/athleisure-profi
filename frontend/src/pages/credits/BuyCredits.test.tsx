@@ -16,7 +16,7 @@ beforeEach(() => {
   server.use(http.get('/api/credits/packages', () => HttpResponse.json([])))
 })
 
-it('refreshes the profile and history only after Stripe settlement', async () => {
+it('refreshes the balance and history only after Stripe settlement', async () => {
   let checks = 0
   let historyReads = 0
   server.use(
@@ -27,7 +27,7 @@ it('refreshes the profile and history only after Stripe settlement', async () =>
       historyReads++
       return HttpResponse.json({ content: [] })
     }),
-    http.get('/api/auth/me', () => HttpResponse.json({ ...fakeClientUser, credits: 10 }))
+    http.get('/api/credits/balance', () => HttpResponse.json({ userId: fakeClientUser.id, balance: 10 }))
   )
   renderWithProviders(<ToastProvider><BuyCredits /></ToastProvider>, {
     route: '/credits?payment=success&session_id=cs_example',
@@ -35,6 +35,7 @@ it('refreshes the profile and history only after Stripe settlement', async () =>
   await waitFor(() => expect(checks).toBe(1))
   expect(useAuthStore.getState().user?.credits).toBe(0)
   expect(await screen.findByText('10', {}, { timeout: 4500 })).toBeVisible()
+  expect(await screen.findByText(i18n.t('credits.creditsAdded'))).toBeVisible()
   await waitFor(() => expect(historyReads).toBe(2))
   expect(checks).toBe(2)
 })
@@ -48,7 +49,7 @@ it('retries the payment status after a transient failure', async () => {
         : HttpResponse.json({ status: 'completed' })
     ),
     http.get('/api/credits/history', () => HttpResponse.json({ content: [] })),
-    http.get('/api/auth/me', () => HttpResponse.json({ ...fakeClientUser, credits: 10 }))
+    http.get('/api/credits/balance', () => HttpResponse.json({ userId: fakeClientUser.id, balance: 10 }))
   )
   renderWithProviders(<ToastProvider><BuyCredits /></ToastProvider>, {
     route: '/credits?payment=success&session_id=cs_retry',
@@ -60,7 +61,7 @@ it('retries the payment status after a transient failure', async () => {
 it('keeps a confirmed payment confirmed when the balance cannot be loaded', async () => {
   let checks = 0
   let historyReads = 0
-  let profileReads = 0
+  let balanceReads = 0
   server.use(
     http.get('/api/stripe/status/cs_no_profile', () =>
       HttpResponse.json({ status: ++checks === 1 ? 'processing' : 'completed' })
@@ -69,8 +70,8 @@ it('keeps a confirmed payment confirmed when the balance cannot be loaded', asyn
       historyReads++
       return HttpResponse.json({ content: [] })
     }),
-    http.get('/api/auth/me', () => {
-      profileReads++
+    http.get('/api/credits/balance', () => {
+      balanceReads++
       return new HttpResponse(null, { status: 503 })
     })
   )
@@ -83,7 +84,7 @@ it('keeps a confirmed payment confirmed when the balance cannot be loaded', asyn
   await waitFor(() => expect(historyReads).toBe(2))
   expect(screen.queryByText(i18n.t('credits.paymentUnconfirmed'))).not.toBeInTheDocument()
   expect(useAuthStore.getState().user?.credits).toBe(0)
-  expect(profileReads).toBe(1)
+  expect(balanceReads).toBe(1)
 })
 
 it('does not trust a successful return URL for an expired checkout', async () => {

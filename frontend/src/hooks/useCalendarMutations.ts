@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { reservationApi, adminApi } from '@/services/api'
 import { refreshAfterCreditChange } from './useCreditBalance'
@@ -16,6 +16,10 @@ interface UseCalendarMutationsOptions {
   onAdminNoteSuccess?: (reservationId: string, note: string | null) => void
 }
 
+function refreshReservationBalance(queryClient: QueryClient, userId: string | undefined) {
+  refreshAfterCreditChange(queryClient, userId).catch(() => { /* retry on next navigation */ })
+}
+
 export function useCancelReservation(options: Pick<UseCalendarMutationsOptions, 'onUserCancelSuccess' | 'onUserCancelError'>) {
   const { t } = useTranslation()
   const { showToast } = useToast()
@@ -31,10 +35,10 @@ export function useCancelReservation(options: Pick<UseCalendarMutationsOptions, 
       queryClient.invalidateQueries({ queryKey: ['availableSlots'] })
       queryClient.invalidateQueries({ queryKey: ['admin', 'slots'] })
       const { user, updateUser } = useAuthStore.getState()
-      if (user && user === before) {
+      if (user?.role === 'client' && user === before) {
         updateUser({ ...user, credits: user.credits + refundAmount })
       }
-      queryClient.invalidateQueries({ queryKey: ['credits'] })
+      refreshReservationBalance(queryClient, before?.id)
       options.onUserCancelSuccess?.()
     },
     onError: (error) => {
@@ -48,7 +52,6 @@ export function useCalendarMutations(options: UseCalendarMutationsOptions = {}) 
   const { t } = useTranslation()
   const { showToast } = useToast()
   const queryClient = useQueryClient()
-  const userId = useAuthStore(state => state.user?.id)
   const cancelReservationMutation = useCancelReservation(options)
 
   const invalidateCalendarQueries = () => {
@@ -61,23 +64,19 @@ export function useCalendarMutations(options: UseCalendarMutationsOptions = {}) 
   // cost depends on the pricing item which the client does not know up front.
   // We refetch the user balance on success so the UI reflects the actual
   // post-deduction amount.
-  const refreshUser = () => {
-    refreshAfterCreditChange(queryClient, userId).catch(() => { /* retry on next navigation */ })
-  }
-
   const createReservationMutation = useMutation({
     mutationFn: reservationApi.create,
+    onMutate: () => useAuthStore.getState().user?.id,
     onSuccess: () => {
       showToast('success', t('reservation.success'))
       invalidateCalendarQueries()
-      refreshUser()
       options.onUserBookingSuccess?.()
     },
     onError: (error: { response?: { data?: { error?: string; message?: string } } }) => {
       showToast('error', error.response?.data?.error || error.response?.data?.message || t('errors.somethingWrong'))
       queryClient.invalidateQueries({ queryKey: ['user'] })
-      refreshUser()
     },
+    onSettled: (_data, _error, _variables, userId) => refreshReservationBalance(queryClient, userId),
   })
 
   // Admin: Create slot
