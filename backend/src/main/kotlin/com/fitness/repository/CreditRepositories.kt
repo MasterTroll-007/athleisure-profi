@@ -11,6 +11,15 @@ import org.springframework.stereotype.Repository
 import java.time.Instant
 import java.util.*
 
+// Attribute Stripe purchases to the same seller as their payment. Other movements follow the client.
+private const val TRAINER_TRANSACTIONS = """
+    FROM CreditTransaction t
+    JOIN User u ON u.id = t.userId
+    LEFT JOIN StripePayment p ON t.type = 'purchase' AND p.stripeSessionId = t.stripePaymentId AND p.userId = t.userId
+    LEFT JOIN CreditPackage c ON c.id = p.creditPackageId
+    WHERE COALESCE(p.sellerId, c.trainerId, u.trainerId) = :trainerId
+"""
+
 @Repository
 interface CreditPackageRepository : JpaRepository<CreditPackage, UUID> {
     fun findByIsActiveTrueOrderBySortOrder(): List<CreditPackage>
@@ -33,10 +42,9 @@ interface CreditTransactionRepository : JpaRepository<CreditTransaction, UUID> {
     fun sumAmountByTypeAndDateRange(type: String, from: Instant, to: Instant): Long?
 
     @Query("""
-        SELECT SUM(t.amount) FROM CreditTransaction t
-        WHERE t.type = :type
+        SELECT SUM(t.amount) $TRAINER_TRANSACTIONS
+        AND t.type = :type
         AND t.createdAt BETWEEN :from AND :to
-        AND t.userId IN (SELECT u.id FROM User u WHERE u.trainerId = :trainerId)
     """)
     fun sumAmountByTypeAndDateRangeForTrainer(
         type: String,
@@ -46,10 +54,9 @@ interface CreditTransactionRepository : JpaRepository<CreditTransaction, UUID> {
     ): Long?
 
     @Query("""
-        SELECT t FROM CreditTransaction t
-        WHERE t.createdAt >= :from
+        SELECT t $TRAINER_TRANSACTIONS
+          AND t.createdAt >= :from
           AND t.createdAt < :to
-          AND t.userId IN (SELECT u.id FROM User u WHERE u.trainerId = :trainerId)
         ORDER BY t.createdAt ASC
     """)
     fun findByTrainerIdAndCreatedAtBetween(

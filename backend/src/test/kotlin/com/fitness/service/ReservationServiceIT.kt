@@ -53,6 +53,7 @@ class ReservationServiceIT : IntegrationTestBase() {
     @Autowired private lateinit var service: ReservationService
     @Autowired private lateinit var slotService: SlotService
     @Autowired private lateinit var adminSettingsService: AdminSettingsService
+    @Autowired private lateinit var cancellationPolicyService: CancellationPolicyService
     @Autowired private lateinit var auditLogRepository: AuditLogRepository
     @Autowired private lateinit var transactionManager: PlatformTransactionManager
     @Autowired private lateinit var creditTransactionRepository: CreditTransactionRepository
@@ -367,6 +368,80 @@ class ReservationServiceIT : IntegrationTestBase() {
         entityManager.flush()
         entityManager.clear()
         assertThat(userRepository.findById(user.id!!).orElseThrow().credits).isEqualTo(-4)
+    }
+
+    @Test
+    fun `opening settings and changing adjacent booking preserves full refunds on short notice`() {
+        val trainerId = createAdmin().id!!
+        val clientId = createClient(trainerId, credits = 0).id!!
+        val start = soonStartWithinClientLeadTime()
+        val slot = createSlot(trainerId, start.toLocalDate(), start.toLocalTime(), SlotStatus.RESERVED)
+        val booking = reservationRepository.save(Reservation(
+            userId = clientId, slotId = slot.id, date = slot.date, startTime = slot.startTime,
+            endTime = slot.endTime, creditsUsed = 3
+        ))
+
+        assertThat(cancellationPolicyService.getOrCreatePolicyForTrainer(trainerId).isActive).isFalse()
+        adminSettingsService.updateSettings(trainerId, UpdateAdminSettingsRequest(adjacentBookingRequired = false))
+        entityManager.flush()
+        entityManager.clear()
+        assertThat(cancellationPolicyService.getPolicyForTrainer(trainerId)).isNull()
+
+        val result = service.cancelReservation(clientId.toString(), booking.id.toString())
+        assertThat(result.policyApplied).isEqualTo("NO_POLICY")
+        assertThat(result.refundAmount).isEqualTo(3)
+        entityManager.flush()
+        entityManager.clear()
+        assertThat(userRepository.findById(clientId).orElseThrow().credits).isEqualTo(3)
+        assertThat(slotRepository.findById(slot.id!!).orElseThrow().status).isEqualTo(SlotStatus.UNLOCKED)
+    }
+
+    @Test
+    fun `trainer note edits preserve cancellation and the refunded group place`() {
+        val trainerId = createAdmin().id!!
+        val clientId = createClient(trainerId).id!!
+        val slot = createSlot(trainerId, capacity = 2)
+        val booking = service.adminCreateReservation(
+            createAdminReq(clientId.toString(), slot, deductCredits = true), trainerId.toString()
+        )
+        service.adminCreateReservation(createAdminReq(createClient(trainerId).id.toString(), slot), trainerId.toString())
+        service.adminCancelReservation(booking.id, true, trainerId.toString())
+        entityManager.flush()
+        entityManager.clear()
+        val cancelled = reservationRepository.findById(UUID.fromString(booking.id)).orElseThrow()
+        assertThat(cancelled.cancelledAt).isNotNull()
+        entityManager.clear()
+
+        val edited = service.updateReservationNote(booking.id, "Rebook later", trainerId.toString())
+        assertThat(edited.note).isEqualTo("Rebook later")
+        assertThat(edited.status).isEqualTo("cancelled")
+        assertThat(edited.cancelledAt).isEqualTo(cancelled.cancelledAt.toString())
+        entityManager.flush()
+        entityManager.clear()
+        val saved = reservationRepository.findById(cancelled.id!!).orElseThrow()
+        assertThat(saved.note).isEqualTo(edited.note)
+        assertThat(saved.status).isEqualTo("cancelled")
+        assertThat(saved.cancelledAt).isEqualTo(cancelled.cancelledAt)
+        assertThat(slotRepository.findById(slot.id!!).orElseThrow().status).isEqualTo(SlotStatus.UNLOCKED)
+        assertThat(reservationRepository.findConfirmedBySlotId(slot.id!!)).hasSize(1)
+        assertThat(creditTransactionRepository.findByUserIdOrderByCreatedAtDesc(clientId).map { it.amount })
+            .containsExactlyInAnyOrder(-1, 1)
+    }
+
+    @Test
+    fun `calendar cleanup keeps a slot already started in Prague and removes an empty future group`() {
+        val trainerId = createAdmin().id!!
+        val started = LocalDateTime.now(ReservationBookingRules.BOOKING_ZONE).minusMinutes(30)
+        val time = started.toLocalTime().truncatedTo(ChronoUnit.MINUTES).coerceAtMost(LocalTime.of(22, 59))
+        val past = createSlot(trainerId, started.toLocalDate(), time)
+        val future = createSlot(trainerId, started.toLocalDate().plusDays(2), time, capacity = 3)
+        // Pick a calendar window that excludes both slots regardless of the current hour.
+        val startHour = if (time.hour < 12) 14 else 6
+        val result = slotService.deleteFutureSlotsOutsideCalendarRange(trainerId, startHour, startHour + 1)
+
+        assertThat(result).isEqualTo(CalendarRangeCleanupResult(1, 0, 0))
+        assertThat(slotRepository.findById(past.id!!)).isPresent()
+        assertThat(slotRepository.findById(future.id!!)).isEmpty()
     }
 
     @Test

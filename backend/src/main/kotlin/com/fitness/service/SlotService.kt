@@ -366,8 +366,18 @@ class SlotService(
     ) {
         val slot = slotRepository.findByIdForUpdate(id)
             ?: throw IllegalArgumentException("Slot not found")
+        deleteLockedSlot(slot, adminId, cancellationReason, refundNote)
+    }
+
+    private fun deleteLockedSlot(
+        slot: Slot,
+        adminId: UUID,
+        cancellationReason: String?,
+        refundNote: String
+    ): List<Reservation> {
         requireSlotOwnedByAdmin(slot, adminId)
 
+        val id = requireNotNull(slot.id)
         val confirmedReservations = reservationRepository.findConfirmedForSlotDeletion(id)
         if (confirmedReservations.isNotEmpty()) {
             val userIds = confirmedReservations.map { it.userId }.distinct()
@@ -429,6 +439,7 @@ class SlotService(
 
         slotPricingItemRepository.deleteBySlotId(id)
         slotRepository.deleteById(id)
+        return confirmedReservations
     }
 
     @Transactional
@@ -439,13 +450,12 @@ class SlotService(
 
         val startBoundary = LocalTime.of(startHour, 0)
         val endBoundary = if (endHour >= 24) LocalTime.MAX else LocalTime.of(endHour, 0)
-        val today = LocalDate.now()
-        val now = LocalTime.now()
+        val now = LocalDateTime.now(ReservationBookingRules.BOOKING_ZONE)
 
         val slots = slotRepository.findFutureOutsideCalendarRangeForUpdate(
             adminId = adminId,
-            today = today,
-            now = now,
+            today = now.toLocalDate(),
+            now = now.toLocalTime(),
             startBoundary = startBoundary,
             endBoundary = endBoundary
         )
@@ -456,11 +466,9 @@ class SlotService(
         val note = "Vrácení kreditů - termín zrušen kvůli změně rozsahu kalendáře"
 
         for (slot in slots) {
-            val slotId = slot.id ?: continue
-            val confirmedReservations = reservationRepository.findConfirmedBySlotId(slotId)
+            val confirmedReservations = deleteLockedSlot(slot, adminId, cancellationReason = reason, refundNote = note)
             cancelledReservations += confirmedReservations.size
             refundedCredits += confirmedReservations.sumOf { it.creditsUsed.coerceAtLeast(0) }
-            deleteSlot(slotId, adminId, cancellationReason = reason, refundNote = note)
         }
 
         if (slots.isNotEmpty()) {

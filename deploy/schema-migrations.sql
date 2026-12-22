@@ -136,6 +136,21 @@ ALTER TABLE credit_packages ADD COLUMN IF NOT EXISTS sort_order INTEGER DEFAULT 
 ALTER TABLE credit_packages ADD COLUMN IF NOT EXISTS highlight_type VARCHAR(30) DEFAULT 'NONE';
 ALTER TABLE credit_packages ADD COLUMN IF NOT EXISTS is_basic BOOLEAN DEFAULT false;
 
+-- Even an unvalidated check blocks metadata updates on legacy packages.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'credit_packages'::regclass AND conname = 'chk_credit_packages_credits_pos'
+    ) THEN
+        IF EXISTS (SELECT 1 FROM credit_packages WHERE credits <= 0) THEN
+            RAISE WARNING 'Positive credits check deferred. Correct nonpositive credit packages and rerun the migration.';
+        ELSE
+            ALTER TABLE credit_packages ADD CONSTRAINT chk_credit_packages_credits_pos CHECK (credits > 0);
+        END IF;
+    END IF;
+END $$;
+
 -- Stripe Checkout requires CZK payments to be at least 15 CZK.
 -- Legacy/test packages below that amount must not be offered for purchase.
 UPDATE credit_packages
@@ -225,14 +240,34 @@ ALTER TABLE client_notes ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT N
 CREATE TABLE IF NOT EXISTS gopay_payments (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID,
-    gopay_id BIGINT,
+    gopay_id VARCHAR(255),
     amount DECIMAL(10,2) NOT NULL,
     currency VARCHAR(3) DEFAULT 'CZK',
     state VARCHAR(30) NOT NULL,
+    status VARCHAR(255) NOT NULL,
+    payment_type VARCHAR(255) NOT NULL,
     credit_package_id UUID,
+    reference_id UUID,
+    order_number VARCHAR(255),
     created_at TIMESTAMP DEFAULT NOW(),
     updated_at TIMESTAMP DEFAULT NOW()
 );
+
+-- Only the old SQL schema used numeric GoPay IDs. Keep existing string IDs intact.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_attribute
+        WHERE attrelid = 'gopay_payments'::regclass AND attname = 'gopay_id' AND atttypid = 'bigint'::regtype
+    ) THEN
+        ALTER TABLE gopay_payments ALTER COLUMN gopay_id TYPE VARCHAR(255) USING gopay_id::text;
+    END IF;
+END $$;
+-- Historical state alone cannot establish the missing status or payment type.
+ALTER TABLE gopay_payments ADD COLUMN IF NOT EXISTS status VARCHAR(255);
+ALTER TABLE gopay_payments ADD COLUMN IF NOT EXISTS payment_type VARCHAR(255);
+ALTER TABLE gopay_payments ADD COLUMN IF NOT EXISTS reference_id UUID;
+ALTER TABLE gopay_payments ADD COLUMN IF NOT EXISTS order_number VARCHAR(255);
 
 CREATE TABLE IF NOT EXISTS stripe_payments (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -258,6 +293,14 @@ ALTER TABLE stripe_payments ADD COLUMN IF NOT EXISTS stripe_fee_amount DECIMAL(1
 ALTER TABLE stripe_payments ADD COLUMN IF NOT EXISTS stripe_net_amount DECIMAL(10,2);
 -- Existing checkouts can still settle using their signed Stripe session metadata.
 ALTER TABLE stripe_payments ADD COLUMN IF NOT EXISTS purchased_credits INTEGER;
+-- Retain the checkout's seller even if the package is deleted or the buyer moves.
+ALTER TABLE stripe_payments ADD COLUMN IF NOT EXISTS seller_id UUID;
+UPDATE stripe_payments p
+SET seller_id = c.trainer_id
+FROM credit_packages c
+WHERE p.credit_package_id = c.id
+  AND p.seller_id IS NULL
+  AND c.trainer_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS stripe_balance_transactions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

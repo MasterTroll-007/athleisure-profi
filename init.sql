@@ -144,11 +144,15 @@ CREATE TABLE client_notes (
 CREATE TABLE gopay_payments (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID REFERENCES users(id) ON DELETE CASCADE,
-    gopay_id BIGINT,
+    gopay_id VARCHAR(255),
     amount DECIMAL(10,2) NOT NULL,
     currency VARCHAR(3) DEFAULT 'CZK',
     state VARCHAR(30) NOT NULL,
+    status VARCHAR(255) NOT NULL,
+    payment_type VARCHAR(255) NOT NULL,
     credit_package_id UUID REFERENCES credit_packages(id) ON DELETE SET NULL,
+    reference_id UUID,
+    order_number VARCHAR(255),
     created_at TIMESTAMP DEFAULT NOW(),
     updated_at TIMESTAMP DEFAULT NOW()
 );
@@ -164,6 +168,7 @@ CREATE TABLE stripe_payments (
     status VARCHAR(30) NOT NULL,
     credit_package_id UUID REFERENCES credit_packages(id) ON DELETE SET NULL,
     purchased_credits INTEGER,
+    seller_id UUID,
     created_at TIMESTAMP DEFAULT NOW(),
     updated_at TIMESTAMP DEFAULT NOW()
 );

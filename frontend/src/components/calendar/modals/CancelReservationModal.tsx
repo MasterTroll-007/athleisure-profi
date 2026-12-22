@@ -1,4 +1,5 @@
-import { useQuery } from '@tanstack/react-query'
+import { useEffect } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { MapPin } from 'lucide-react'
 import { Modal, Button, Spinner } from '@/components/ui'
@@ -22,13 +23,25 @@ export function CancelReservationModal({
   onClose,
 }: CancelReservationModalProps) {
   const { t, i18n } = useTranslation()
+  const queryClient = useQueryClient()
+  const reservationId = isOpen ? reservation?.id : undefined
   const { data, isFetching, isError } = useQuery({
-    queryKey: ['refundPreview', reservation?.id],
-    queryFn: ({ signal }) => reservationApi.getRefundPreview(reservation!.id, signal),
-    enabled: isOpen && !!reservation,
+    queryKey: ['refundPreview', reservationId],
+    queryFn: ({ signal }) => reservationApi.getRefundPreview(reservationId!, signal),
+    enabled: !!reservationId,
     gcTime: 0,
     retry: false,
   })
+
+  useEffect(() => {
+    if (!reservationId || !isFetching) return
+    const timeout = window.setTimeout(() => {
+      // A timeout must not restore an older refund estimate.
+      void queryClient.cancelQueries({ queryKey: ['refundPreview', reservationId], exact: true }, { revert: false })
+    }, 2_000)
+    return () => window.clearTimeout(timeout)
+  }, [isFetching, queryClient, reservationId])
+
   const preview = !isFetching && !isError && data?.reservationId === reservation?.id ? data : undefined
 
   return (

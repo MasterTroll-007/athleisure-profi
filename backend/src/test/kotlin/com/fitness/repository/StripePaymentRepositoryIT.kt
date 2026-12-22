@@ -3,6 +3,7 @@ package com.fitness.repository
 import com.fitness.IntegrationTestBase
 import com.fitness.TestFixtures
 import com.fitness.entity.CreditPackage
+import com.fitness.entity.CreditTransaction
 import com.fitness.entity.StripePayment
 import com.fitness.service.StripeService
 import com.fitness.service.WebhookResult
@@ -13,6 +14,8 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.data.domain.PageRequest
+import org.springframework.data.domain.Sort
 import java.math.BigDecimal
 import java.time.Instant
 import java.util.Optional
@@ -54,6 +57,61 @@ class StripePaymentRepositoryIT : IntegrationTestBase() {
         assertThat(april.paidTotal).isEqualByComparingTo("4197.90")
         assertThat(april.paidCount).isEqualTo(21L)
         assertThat(april.pendingCount).isEqualTo(2L)
+    }
+
+    @Test
+    fun `transfer keeps payments and exported purchases with a single seller even after package deletion`() {
+        val sellerId = users.save(TestFixtures.adminUser()).id!!
+        val nextId = users.save(TestFixtures.adminUser()).id!!
+        val client = users.save(TestFixtures.user(trainerId = sellerId))
+        val from = Instant.parse("2026-04-01T00:00:00Z")
+        val to = Instant.parse("2026-05-01T00:00:00Z")
+        val pack = packages.save(CreditPackage(
+            trainerId = sellerId, nameCs = "Test", credits = 5, priceCzk = BigDecimal("199.90")
+        ))
+        val legacyPack = packages.save(pack.copy(id = null, nameCs = "Legacy"))
+        val sale = payments.save(StripePayment(
+            userId = client.id, stripeSessionId = UUID.randomUUID().toString(), creditPackageId = pack.id,
+            sellerId = sellerId, purchasedCredits = 5, amount = pack.priceCzk, status = "completed", createdAt = from
+        ))
+        val legacy = payments.save(StripePayment(
+            userId = client.id, stripeSessionId = UUID.randomUUID().toString(), creditPackageId = legacyPack.id,
+            amount = legacyPack.priceCzk, status = "processing", createdAt = from.plusSeconds(1)
+        ))
+        ledger.save(CreditTransaction(
+            userId = client.id!!, stripePaymentId = sale.stripeSessionId, type = "purchase", amount = 5, createdAt = from
+        ))
+        entityManager.flush()
+        users.save(client.copy(trainerId = nextId))
+        packages.delete(pack)
+        val withoutPackage = payments.save(StripePayment(
+            userId = client.id, stripeSessionId = UUID.randomUUID().toString(),
+            amount = BigDecimal("50.00"), status = "completed", createdAt = from.plusSeconds(2)
+        ))
+        entityManager.flush()
+        entityManager.clear()
+
+        val firstPage = PageRequest.of(0, 1, Sort.by("createdAt").descending())
+        val page = payments.findByTrainerIdOrderByCreatedAtDesc(sellerId, firstPage)
+        assertThat(page.totalElements).isEqualTo(2L)
+        assertThat(page.content.single().id).isEqualTo(legacy.id)
+        assertThat(payments.findByTrainerIdOrderByCreatedAtDesc(nextId, firstPage).totalElements).isEqualTo(1L)
+        assertThat(payments.findByTrainerIdOrderByCreatedAtDesc(sellerId).map { it.id }).containsExactly(legacy.id, sale.id)
+        assertThat(payments.findByTrainerIdOrderByCreatedAtDesc(nextId).single().id).isEqualTo(withoutPackage.id)
+        val summary = payments.monthlySummary(sellerId).single()
+        assertThat(summary.paidTotal).isEqualByComparingTo("199.90")
+        assertThat(summary.pendingCount).isEqualTo(1L)
+        val nextSummary = payments.monthlySummary(nextId).single()
+        assertThat(nextSummary.paidTotal).isEqualByComparingTo("50.00")
+        assertThat(nextSummary.pendingCount).isZero()
+        assertThat(payments.findByTrainerIdAndCreatedAtBetween(sellerId, from, to).map { it.id })
+            .containsExactly(sale.id, legacy.id)
+        assertThat(payments.findByTrainerIdAndCreatedAtBetween(nextId, from, to).single().id).isEqualTo(withoutPackage.id)
+        assertThat(ledger.findByTrainerIdAndCreatedAtBetween(sellerId, from, to).single().stripePaymentId)
+            .isEqualTo(sale.stripeSessionId)
+        assertThat(ledger.findByTrainerIdAndCreatedAtBetween(nextId, from, to)).isEmpty()
+        assertThat(ledger.sumAmountByTypeAndDateRangeForTrainer("purchase", from, to, sellerId)).isEqualTo(5L)
+        assertThat(ledger.sumAmountByTypeAndDateRangeForTrainer("purchase", from, to, nextId)).isNull()
     }
 
     @Test

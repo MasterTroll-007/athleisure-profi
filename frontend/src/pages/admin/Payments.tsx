@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { DollarSign, Check, X, Clock, Download, ExternalLink } from 'lucide-react'
 import { Card, Badge, Button, Spinner, Pagination } from '@/components/ui'
@@ -21,8 +21,10 @@ export default function Payments() {
   })
 
   const { data: summary } = useQuery({
-    queryKey: ['admin', 'payments', 'summary'],
+    queryKey: ['admin', 'payments', 'summary', page],
     queryFn: adminApi.getPaymentSummary,
+    placeholderData: keepPreviousData,
+    gcTime: 0,
   })
   const monthlyTotals = new Map(summary?.map((row) => [row.month, row.paidTotal]))
   const thisMonth = monthFormat.format(new Date())

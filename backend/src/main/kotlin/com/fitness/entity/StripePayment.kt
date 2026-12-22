@@ -66,5 +66,8 @@ data class StripePayment(
     var updatedAt: Instant = Instant.now(),
 
     @Column(name = "purchased_credits")
-    val purchasedCredits: Int? = null
+    val purchasedCredits: Int? = null,
+
+    @Column(name = "seller_id", updatable = false)
+    val sellerId: UUID? = null
 )

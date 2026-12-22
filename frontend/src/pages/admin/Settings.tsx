@@ -320,7 +320,8 @@ export default function Settings() {
 
   const updatePolicyMutation = useMutation({
     mutationFn: (params: CancellationPolicyUpdate) => adminApi.updateCancellationPolicy(params),
-    onSuccess: () => {
+    onSuccess: (savedPolicy) => {
+      queryClient.setQueryData(['admin', 'cancellation-policy'], savedPolicy)
       queryClient.invalidateQueries({ queryKey: ['admin', 'cancellation-policy'] })
       showToast('success', t('admin.settings.cancellationPolicy.saved'))
       setPolicyFullRefundHours(null)
@@ -387,7 +388,7 @@ export default function Settings() {
     ? policyPartialRefundHours
     : cancellationPolicy?.partialRefundHours ?? null
   const effectivePolicyPartialRefundPercentage = policyPartialRefundPercentage ?? cancellationPolicy?.partialRefundPercentage ?? null
-  const effectivePolicyIsActive = policyIsActive ?? cancellationPolicy?.isActive ?? true
+  const effectivePolicyIsActive = policyIsActive ?? cancellationPolicy?.isActive ?? false
 
   if (isLoading) {
     return (
@@ -415,6 +416,30 @@ export default function Settings() {
     setPolicyPartialRefundPercentage(null)
     setPolicyIsActive(null)
   }
+
+  const policyStats = !cancellationPolicy
+    ? {
+        stat: '—',
+        statLabel: '',
+        footer: t(isPolicyLoading ? 'common.loading' : 'common.error'),
+      }
+    : !effectivePolicyIsActive
+      ? {
+          stat: t('admin.settings.cards.adjacent.statOff'),
+          statLabel: t('admin.settings.cards.cancel.statLabelOff'),
+          footer: t('admin.settings.cancellationPolicy.enablePolicyDesc'),
+        }
+      : {
+          stat: effectivePolicyPartialRefundHours !== null
+            ? `${effectivePolicyFullRefundHours} / ${effectivePolicyPartialRefundHours} h`
+            : `${effectivePolicyFullRefundHours} h`,
+          statLabel: effectivePolicyPartialRefundHours !== null
+            ? t('admin.settings.cards.cancel.statLabelOn')
+            : t('admin.settings.cards.cancel.statLabelFull'),
+          footer: effectivePolicyPartialRefundPercentage !== null
+            ? t('admin.settings.cards.cancel.footer', { percentage: effectivePolicyPartialRefundPercentage })
+            : t('admin.settings.cards.cancel.footerNoPartial'),
+        }
 
   const cards = [
     {
@@ -454,19 +479,7 @@ export default function Settings() {
       tone: (effectivePolicyIsActive ? 'red' : 'muted') as Tone,
       title: t('admin.settings.cancellationPolicy.title'),
       summary: t('admin.settings.cards.cancel.summary'),
-      stat: !effectivePolicyIsActive
-        ? t('admin.settings.cards.adjacent.statOff')
-        : effectivePolicyPartialRefundHours !== null
-          ? `${effectivePolicyFullRefundHours} / ${effectivePolicyPartialRefundHours} h`
-          : `${effectivePolicyFullRefundHours} h`,
-      statLabel: !effectivePolicyIsActive
-        ? t('admin.settings.cards.cancel.statLabelOff')
-        : effectivePolicyPartialRefundHours !== null
-          ? t('admin.settings.cards.cancel.statLabelOn')
-          : t('admin.settings.cards.cancel.statLabelFull'),
-      footer: effectivePolicyPartialRefundPercentage !== null
-        ? t('admin.settings.cards.cancel.footer', { percentage: effectivePolicyPartialRefundPercentage })
-        : t('admin.settings.cards.cancel.footerNoPartial'),
+      ...policyStats,
     },
   ]
 
@@ -687,6 +700,8 @@ export default function Settings() {
           <div className="flex justify-center py-6">
             <Spinner size="lg" />
           </div>
+        ) : !cancellationPolicy ? (
+          <p className="text-sm text-white/55">{t('errors.somethingWrong')}</p>
         ) : (
           <div className="space-y-5">
             <p className="text-sm text-white/55">{t('admin.settings.cancellationPolicy.description')}</p>
@@ -775,7 +790,7 @@ export default function Settings() {
               {t('common.save')}
             </Button>
 
-            <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+            <div hidden={!effectivePolicyIsActive} className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
               <h3 className="text-[11px] font-semibold uppercase tracking-[0.6px] text-[#ffdaa5]/85 mb-2">
                 {t('admin.settings.cancellationPolicy.summary')}
               </h3>

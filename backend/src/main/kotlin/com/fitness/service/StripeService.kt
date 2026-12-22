@@ -76,6 +76,7 @@ class StripeService(
             .orElseThrow { NoSuchElementException("Credit package not found") }
 
         val totalCredits = creditPackage.credits
+        require(totalCredits > 0) { "Credits must be at least 1" }
 
         // Create Stripe Checkout Session
         val successUrlWithSession = appendSessionPlaceholder(stripeConfig.successUrl)
@@ -118,6 +119,7 @@ class StripeService(
                 currency = creditPackage.currency ?: "CZK",
                 status = "pending",
                 creditPackageId = packageId,
+                sellerId = creditPackage.trainerId,
                 purchasedCredits = totalCredits
             )
         )

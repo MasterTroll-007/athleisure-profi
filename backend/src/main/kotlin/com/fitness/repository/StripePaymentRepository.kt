@@ -12,6 +12,14 @@ import java.math.BigDecimal
 import java.time.Instant
 import java.util.*
 
+// Legacy checkouts lack a seller. Prefer the package owner over the buyer's current trainer.
+private const val TRAINER_PAYMENTS = """
+    FROM StripePayment p
+    LEFT JOIN CreditPackage c ON c.id = p.creditPackageId
+    LEFT JOIN User u ON u.id = p.userId
+    WHERE COALESCE(p.sellerId, c.trainerId, u.trainerId) = :trainerId
+"""
+
 interface PaymentMonthSummary {
     val month: String
     val paidTotal: BigDecimal
@@ -32,26 +40,12 @@ interface StripePaymentRepository : JpaRepository<StripePayment, UUID> {
     fun findByUserId(userId: UUID): List<StripePayment>
     fun findAllByOrderByCreatedAtDesc(): List<StripePayment>
 
-    @Query("""
-        SELECT p FROM StripePayment p
-        WHERE p.userId IN (SELECT u.id FROM User u WHERE u.trainerId = :trainerId)
-           OR p.creditPackageId IN (SELECT c.id FROM CreditPackage c WHERE c.trainerId = :trainerId)
-        ORDER BY p.createdAt DESC
-    """)
+    @Query("SELECT p $TRAINER_PAYMENTS ORDER BY p.createdAt DESC")
     fun findByTrainerIdOrderByCreatedAtDesc(trainerId: UUID): List<StripePayment>
 
     @Query(
-        value = """
-            SELECT p FROM StripePayment p
-            WHERE p.userId IN (SELECT u.id FROM User u WHERE u.trainerId = :trainerId)
-               OR p.creditPackageId IN (SELECT c.id FROM CreditPackage c WHERE c.trainerId = :trainerId)
-            ORDER BY p.createdAt DESC
-        """,
-        countQuery = """
-            SELECT COUNT(p) FROM StripePayment p
-            WHERE p.userId IN (SELECT u.id FROM User u WHERE u.trainerId = :trainerId)
-               OR p.creditPackageId IN (SELECT c.id FROM CreditPackage c WHERE c.trainerId = :trainerId)
-        """
+        value = "SELECT p $TRAINER_PAYMENTS ORDER BY p.createdAt DESC",
+        countQuery = "SELECT COUNT(p) $TRAINER_PAYMENTS"
     )
     fun findByTrainerIdOrderByCreatedAtDesc(trainerId: UUID, pageable: Pageable): Page<StripePayment>
 
@@ -61,16 +55,15 @@ interface StripePaymentRepository : JpaRepository<StripePayment, UUID> {
                COUNT(*) FILTER (WHERE p.status = 'completed') AS "paidCount",
                COUNT(*) FILTER (WHERE p.status IN ('pending', 'processing')) AS "pendingCount"
         FROM stripe_payments p
-        WHERE p.user_id IN (SELECT id FROM users WHERE trainer_id = :trainerId)
-           OR p.credit_package_id IN (SELECT id FROM credit_packages WHERE trainer_id = :trainerId)
+        LEFT JOIN credit_packages c ON c.id = p.credit_package_id
+        LEFT JOIN users u ON u.id = p.user_id
+        WHERE COALESCE(p.seller_id, c.trainer_id, u.trainer_id) = :trainerId
         GROUP BY 1
     """, nativeQuery = true)
     fun monthlySummary(trainerId: UUID): List<PaymentMonthSummary>
 
     @Query("""
-        SELECT p FROM StripePayment p
-        WHERE (p.userId IN (SELECT u.id FROM User u WHERE u.trainerId = :trainerId)
-           OR p.creditPackageId IN (SELECT c.id FROM CreditPackage c WHERE c.trainerId = :trainerId))
+        SELECT p $TRAINER_PAYMENTS
           AND p.createdAt >= :from
           AND p.createdAt < :to
         ORDER BY p.createdAt ASC

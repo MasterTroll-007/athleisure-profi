@@ -161,6 +161,7 @@ class CreditService(
         }
 
         val totalCredits = creditPackage.credits
+        require(totalCredits > 0) { "Credits must be at least 1" }
 
         // Check if Stripe is configured
         if (!stripeService.isConfigured()) {
@@ -223,27 +224,27 @@ class CreditService(
             return mapOf("status" to "completed" as Any, "message" to "Payment already completed" as Any)
         }
 
+        val creditPackage = payment.creditPackageId?.let { creditPackageRepository.findById(it).orElse(null) }
+        val credits = payment.purchasedCredits ?: creditPackage?.credits
+        require(credits == null || credits > 0) { "Credits must be at least 1" }
+
         val updatedPayment = payment.copy(
             status = "completed",
             updatedAt = java.time.Instant.now()
         )
         stripePaymentRepository.save(updatedPayment)
 
-        if (payment.userId != null) {
-            val creditPackage = payment.creditPackageId?.let { creditPackageRepository.findById(it).orElse(null) }
-            val credits = payment.purchasedCredits ?: creditPackage?.credits
-            if (credits != null) {
-                userRepository.updateCredits(payment.userId, credits)
-                creditTransactionRepository.save(
-                    CreditTransaction(
-                        userId = payment.userId,
-                        amount = credits,
-                        type = TransactionType.PURCHASE.value,
-                        stripePaymentId = payment.stripeSessionId,
-                        note = creditPackage?.let { "Nákup (simulace): ${it.nameCs}" } ?: "Nákup (simulace)"
-                    )
+        if (payment.userId != null && credits != null) {
+            userRepository.updateCredits(payment.userId, credits)
+            creditTransactionRepository.save(
+                CreditTransaction(
+                    userId = payment.userId,
+                    amount = credits,
+                    type = TransactionType.PURCHASE.value,
+                    stripePaymentId = payment.stripeSessionId,
+                    note = creditPackage?.let { "Nákup (simulace): ${it.nameCs}" } ?: "Nákup (simulace)"
                 )
-            }
+            )
         }
 
         logger.info("Payment simulated as successful: paymentId=$paymentIdOrSessionId, userId=${payment.userId}")
@@ -267,6 +268,7 @@ class CreditService(
                 currency = creditPackage.currency ?: "CZK",
                 status = "completed",
                 creditPackageId = creditPackage.id,
+                sellerId = creditPackage.trainerId,
                 purchasedCredits = totalCredits
             )
         )

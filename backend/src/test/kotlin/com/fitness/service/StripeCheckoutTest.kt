@@ -1,5 +1,6 @@
 package com.fitness.service
 
+import com.fitness.TestFixtures
 import com.fitness.config.StripeConfig
 import com.fitness.dto.CreateCreditPackageRequest
 import com.fitness.dto.UpdateCreditPackageRequest
@@ -16,8 +17,10 @@ import com.stripe.model.checkout.Session
 import com.stripe.param.checkout.SessionCreateParams
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import jakarta.validation.Validation
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito
 import java.math.BigDecimal
@@ -35,9 +38,13 @@ class StripeCheckoutTest {
         cancelUrl = "https://example.org/cancel"
     }
     private val service = StripeService(config, payments, packages, users, ledger)
+    private val credits = CreditService(users, packages, ledger, mockk(), payments, service, mockk(), mockk(), mockk())
     private val userId = UUID.randomUUID()
     private val packageId = UUID.randomUUID()
-    private var pack = CreditPackage(id = packageId, nameCs = "Test", credits = 10, priceCzk = BigDecimal("199.90"))
+    private val trainerId = UUID.randomUUID()
+    private var pack = CreditPackage(
+        id = packageId, trainerId = trainerId, nameCs = "Test", credits = 10, priceCzk = BigDecimal("199.90")
+    )
     private val changes = mutableListOf<Int>()
     private val entries = mutableListOf<CreditTransaction>()
     private var payment = StripePayment(
@@ -46,6 +53,7 @@ class StripeCheckoutTest {
     )
 
     init {
+        every { users.findById(userId) } returns Optional.of(TestFixtures.user(trainerId = trainerId))
         every { packages.findById(packageId) } answers { Optional.of(pack) }
         every { payments.save(any<StripePayment>()) } answers { firstArg<StripePayment>().also { payment = it } }
         every { payments.findByStripeSessionIdForUpdate("cs_example") } answers { payment }
@@ -90,6 +98,41 @@ class StripeCheckoutTest {
             assertThat(validator.validate(UpdateCreditPackageRequest(priceCzk = price))).hasSize(1)
             assertThat(validator.validate(create.copy(priceCzk = BigDecimal("199.99")))).isEmpty()
         }
+    }
+
+    @Test
+    fun `nonpositive credits cannot start a real or simulated purchase`() {
+        config.simulationEnabled = true
+        Mockito.mockStatic(Session::class.java).use { sessions ->
+            for (count in listOf(0, -1)) {
+                pack = pack.copy(credits = count)
+                assertThatIllegalArgumentException().isThrownBy {
+                    credits.purchaseCredits(userId.toString(), packageId.toString())
+                }
+                assertThatIllegalArgumentException().isThrownBy {
+                    service.createCheckoutSession(userId, packageId, "client@example.org")
+                }
+                assertThatIllegalArgumentException().isThrownBy {
+                    credits.simulatePaymentSuccess("cs_example", userId.toString())
+                }
+            }
+            sessions.verifyNoInteractions()
+        }
+        verify(exactly = 0) { payments.save(any<StripePayment>()) }
+        assertThat(changes).isEmpty()
+        assertThat(entries).isEmpty()
+    }
+
+    @Test
+    fun `Stripe and simulation both retain the package seller at checkout`() {
+        checkout()
+        assertThat(payment.sellerId).isEqualTo(trainerId)
+
+        config.simulationEnabled = true
+        credits.purchaseCredits(userId.toString(), packageId.toString())
+        assertThat(payment.status).isEqualTo("completed")
+        assertThat(payment.sellerId).isEqualTo(trainerId)
+        assertThat(changes).containsExactly(10)
     }
 
     @Test
@@ -142,11 +185,7 @@ class StripeCheckoutTest {
 
     @Test
     fun `simulated settlement credits the snapshot once after the package is edited or deleted`() {
-        val stripe = mockk<StripeService> {
-            every { isConfigured() } returns false
-            every { isSimulationEnabled() } returns true
-        }
-        val credits = CreditService(users, packages, ledger, mockk(), payments, stripe, mockk(), mockk(), mockk())
+        config.simulationEnabled = true
         pack = pack.copy(credits = 6)
 
         listOf(packageId, null).forEach { id ->

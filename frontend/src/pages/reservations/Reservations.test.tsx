@@ -117,6 +117,25 @@ describe('Client cancellation', () => {
     expect(useAuthStore.getState().user?.credits).toBe(fakeClientUser.credits)
   })
 
+  it('allows cancellation when the refund preview stalls', async () => {
+    const getPreview = vi.spyOn(reservationApi, 'getRefundPreview')
+      .mockReturnValueOnce(new Promise<CancellationRefundPreview>(() => {}))
+    server.use(http.delete('/api/reservations/r1', () => HttpResponse.json({
+      reservation: { ...booking, status: 'cancelled' },
+      refundAmount: 1, refundPercentage: 25, policyApplied: 'PARTIAL_REFUND',
+    })))
+    renderWithProviders(<ToastProvider><MyReservations /></ToastProvider>)
+    fireEvent.click(await screen.findByRole('button', cancelButton))
+    const dialog = within(screen.getByRole('dialog'))
+    const confirm = dialog.getByRole('button', cancelButton)
+    expect(confirm).toBeDisabled()
+    expect(await dialog.findByText(/refund preview is unavailable/i, {}, { timeout: 3000 })).toBeInTheDocument()
+    expect(getPreview.mock.calls[0][1]?.aborted).toBe(true)
+    expect(confirm).toBeEnabled()
+    fireEvent.click(confirm)
+    expect(await screen.findByRole('alert')).toHaveTextContent('1 credit refunded')
+  })
+
   it('reports a zero refund from cancellation even after a full calendar preview', async () => {
     server.use(
       http.get('/api/reservations/r1/refund-preview', () => HttpResponse.json({
@@ -152,6 +171,7 @@ describe('Client cancellation', () => {
     expect(getPreview).toHaveBeenCalledTimes(1)
     expect(within(screen.getByRole('dialog')).getByRole('button', cancelButton)).toBeDisabled()
     await user.keyboard('{Escape}')
+    expect(getPreview.mock.calls[0][1]?.aborted).toBe(true)
     await user.click(buttons[1])
     expect(await screen.findByText(/No credits/i)).toBeInTheDocument()
     await act(async () => { finishFirst(preview) })

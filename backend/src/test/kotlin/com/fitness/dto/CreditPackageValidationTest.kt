@@ -9,6 +9,16 @@ class CreditPackageValidationTest {
     private val validator = Validation.buildDefaultValidatorFactory().validator
 
     @Test
+    fun `updates allow omitted or positive credits only`() {
+        for (credits in listOf(-1, 0)) {
+            val violations = validator.validate(UpdateCreditPackageRequest(credits = credits))
+            assertThat(violations.map { it.propertyPath.toString() }).containsExactly("credits")
+        }
+        assertThat(validator.validate(UpdateCreditPackageRequest())).isEmpty()
+        assertThat(validator.validate(UpdateCreditPackageRequest(credits = 1))).isEmpty()
+    }
+
+    @Test
     fun `create credit package rejects prices below Stripe CZK minimum`() {
         val violations = validator.validate(
             CreateCreditPackageRequest(
