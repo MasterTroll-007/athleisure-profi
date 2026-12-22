@@ -30,7 +30,7 @@ class FeedbackController(
     fun getFeedbackForReservation(
         @AuthenticationPrincipal principal: UserPrincipal,
         @PathVariable reservationId: String
-    ): ResponseEntity<TrainingFeedbackDTO?> {
+    ): ResponseEntity<TrainingFeedbackDTO> {
         val feedback = feedbackService.getFeedbackForReservation(principal.userId, reservationId)
         return ResponseEntity.ok(feedback)
     }

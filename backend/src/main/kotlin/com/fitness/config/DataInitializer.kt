@@ -31,7 +31,7 @@ class DataInitializer(
     private val logger = LoggerFactory.getLogger(DataInitializer::class.java)
 
     @Transactional
-    override fun run(vararg args: String?) {
+    override fun run(vararg args: String) {
         // Only initialize if slots table is empty
         if (slotRepository.count() > 0) {
             logger.info("Slots already exist, skipping data initialization")

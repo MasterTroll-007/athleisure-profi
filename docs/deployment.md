@@ -24,8 +24,9 @@ The host needs a running cron service and `flock` for [certificate renewal](#cer
 
 ## What Deploy does
 
-1. Publish the backend and web images to Docker Hub. Trivy scans both commit tags and blocks
-   deployment on high or critical findings.
+1. Publish the backend and web images to Docker Hub under the commit SHA. Trivy scans both
+   images by digest. Only after both scans pass without high or critical findings does the
+   workflow tag those same images as `latest` and proceed to deployment.
 2. Copy the Compose file, database initialization script, Nginx configuration and deployment
    files to the server. Set the image tag to the commit SHA.
 3. Start PostgreSQL, save a custom-format dump in `backups/postgres/` and apply

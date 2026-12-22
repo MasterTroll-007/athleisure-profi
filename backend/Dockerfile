@@ -1,13 +1,21 @@
-FROM gradle:8.5-jdk17-alpine AS builder
+FROM eclipse-temurin:17.0.21.1_2-jdk-alpine-3.24 AS builder
 
 WORKDIR /app
-COPY build.gradle.kts settings.gradle.kts ./
+COPY gradlew build.gradle.kts settings.gradle.kts ./
+COPY gradle/wrapper ./gradle/wrapper
 COPY src ./src
 
-RUN gradle bootJar --no-daemon
+RUN sed -i 's/\r$//' gradlew && sh ./gradlew bootJar --no-daemon
 
-FROM eclipse-temurin:17.0.14_7-jre-alpine
+FROM eclipse-temurin:17.0.21.1_2-jre-alpine-3.24
 RUN apk upgrade --no-cache
+COPY RUNTIME-NOTICES.md /usr/share/doc/fitness/
+RUN apk add --no-cache spdx-licenses-text \
+    && (cd /usr/share/spdx/text && cp GPL-2.0-only.txt GPL-3.0-only.txt LGPL-*-only.txt \
+        MPL-2.0.txt Apache-2.0.txt /usr/share/doc/fitness/) \
+    && apk del --no-network spdx-licenses-text \
+    && apk query --from installed --fields name,version,origin,license,commit,url --format json '*' \
+       > /usr/share/doc/fitness/alpine.json
 
 WORKDIR /app
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup

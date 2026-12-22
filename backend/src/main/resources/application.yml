@@ -1,6 +1,9 @@
 spring:
   application:
     name: fitness-backend
+  http:
+    converters:
+      preferred-json-mapper: jackson2
   mail:
     host: ${SMTP_HOST:smtp.gmail.com}
     port: ${SMTP_PORT:587}
