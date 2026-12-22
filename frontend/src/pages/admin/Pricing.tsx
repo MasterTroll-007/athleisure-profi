@@ -54,7 +54,7 @@ export default function Pricing() {
     reset,
     control,
     formState: { errors },
-  } = useForm<PackageForm>({
+  } = useForm<z.input<typeof packageSchema>, unknown, PackageForm>({
     resolver: zodResolver(packageSchema),
     defaultValues: {
       credits: 1,

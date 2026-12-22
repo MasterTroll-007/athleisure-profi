@@ -19,20 +19,20 @@
     "test:e2e:docker": "docker compose -f ../docker-compose.local.yml up -d --build && playwright test"
   },
   "dependencies": {
-    "@hookform/resolvers": "^3.3.4",
+    "@hookform/resolvers": "^5.2.2",
     "@ncdai/react-wheel-picker": "^1.2.2",
     "@tanstack/react-query": "^5.17.19",
-    "axios": "^1.15.2",
+    "axios": "^1.19.1",
     "clsx": "^2.1.0",
     "framer-motion": "^10.18.0",
-    "i18next": "^23.8.1",
+    "i18next": "^26.3.4",
     "lucide-react": "^0.312.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
-    "react-hook-form": "^7.49.3",
-    "react-i18next": "^14.0.1",
-    "react-router-dom": "^6.30.3",
-    "zod": "^3.22.4",
+    "react-hook-form": "^7.55.0",
+    "react-i18next": "^17.0.0",
+    "react-router-dom": "^7.18.3",
+    "zod": "^4.6.7",
     "zustand": "^4.5.0"
   },
   "devDependencies": {
@@ -42,24 +42,21 @@
     "@testing-library/user-event": "^14.5.2",
     "@types/react": "^18.2.48",
     "@types/react-dom": "^18.2.18",
-    "@typescript-eslint/eslint-plugin": "^7.18.0",
-    "@typescript-eslint/parser": "^7.18.0",
+    "@typescript-eslint/eslint-plugin": "^8.77.0",
+    "@typescript-eslint/parser": "^8.77.0",
     "@vitejs/plugin-react": "^5.2.0",
-    "@vitest/coverage-v8": "^3.2.4",
-    "@vitest/ui": "^3.2.4",
+    "@vitest/coverage-v8": "^4.1.12",
+    "@vitest/ui": "^4.1.12",
     "autoprefixer": "^10.4.17",
     "eslint": "^8.57.1",
     "eslint-plugin-react-hooks": "^4.6.0",
     "eslint-plugin-react-refresh": "^0.4.5",
-    "jsdom": "^25.0.1",
+    "jsdom": "^27.0.1",
     "msw": "^2.6.4",
-    "postcss": "^8.5.13",
+    "postcss": "^8.5.23",
     "tailwindcss": "^3.4.1",
     "typescript": "^5.3.3",
-    "vite": "^7.3.2",
-    "vitest": "^3.2.4"
-  },
-  "overrides": {
-    "follow-redirects": "1.16.0"
+    "vite": "^7.3.8",
+    "vitest": "^4.1.12"
   }
 }

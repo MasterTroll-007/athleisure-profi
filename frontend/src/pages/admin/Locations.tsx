@@ -44,7 +44,7 @@ export default function Locations() {
     control,
     reset,
     formState: { errors },
-  } = useForm<LocationForm>({
+  } = useForm<z.input<typeof locationSchema>, unknown, LocationForm>({
     resolver: zodResolver(locationSchema),
     defaultValues: {
       nameCs: '',

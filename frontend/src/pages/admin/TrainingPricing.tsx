@@ -16,7 +16,7 @@ const pricingSchema = z.object({
   descriptionCs: z.string().optional(),
   descriptionEn: z.string().optional(),
   credits: z.coerce.number().min(1),
-  durationMinutes: z.coerce.number().min(1).optional(),
+  durationMinutes: z.coerce.number<number>().min(1).optional(),
   isActive: z.boolean().default(true),
 })
 
@@ -45,7 +45,7 @@ export default function TrainingPricing() {
     setValue,
     watch,
     formState: { errors },
-  } = useForm<PricingForm>({
+  } = useForm<z.input<typeof pricingSchema>, unknown, PricingForm>({
     resolver: zodResolver(pricingSchema),
     defaultValues: {
       credits: 1,

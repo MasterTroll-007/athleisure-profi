@@ -15,6 +15,8 @@ export default mergeConfig(
         provider: 'v8',
         reporter: ['text', 'html', 'lcov'],
         reportsDirectory: './coverage',
+        // Vitest 4 reports only loaded files unless include is set.
+        include: ['src/**/*.{ts,tsx}'],
         exclude: [
           'node_modules/',
           'dist/',
