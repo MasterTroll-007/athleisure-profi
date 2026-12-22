@@ -8,9 +8,7 @@ merging and verify both runs for the released commit.
 
 Use Docker Compose on the server in `~/fitness-app`. Allow HTTP and HTTPS traffic to Nginx.
 Provision the certificate and key expected by [Nginx](../nginx/nginx.conf) before starting HTTPS.
-The [production stack](../docker-compose.yml) runs Certbot renewal checks every 12 hours.
-After renewal, validate the Nginx configuration, reload Nginx gracefully and check the
-certificate served over HTTPS.
+The host needs a running cron service and `flock` for [certificate renewal](#certificate-renewal).
 
 - Set `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`, `SERVER_HOST`, `SERVER_USER` and `SERVER_SSH_KEY`
   in GitHub Actions secrets. The deploy job uses the `production` environment.
@@ -30,9 +28,23 @@ certificate served over HTTPS.
    files to the server. Set the image tag to the commit SHA.
 3. Start PostgreSQL, save a custom-format dump in `backups/postgres/` and apply
    [the migrations](../deploy/schema-migrations.sql) with SQL error checking enabled.
-4. Pull the images, build the backup service and start the stack. The workflow checks the API,
-   web and Nginx endpoints. For diagnostics, run `docker compose ps` and
-   `docker compose logs --tail=200 backend` from the application directory.
+4. Pull the images, build the backup service, install the renewal job and start the stack.
+   The workflow checks the API, web and Nginx endpoints. For diagnostics, run
+   `docker compose ps` and `docker compose logs --tail=200 backend` from the application directory.
+
+## Certificate renewal
+
+[The installer](../deploy/install-cert-renewal.sh) copies [the renewal script](../deploy/renew-cert.sh)
+to `/root/renew-cert.sh` and schedules it at 05:17 and 17:17 server time. It stops the old
+Certbot container only after the new crontab is in place.
+
+Each run starts a one-off Certbot container from the [Compose maintenance profile](../docker-compose.yml).
+It uses the shared webroot at `/var/www/certbot` to renew only the certificate for
+`rezervace-pankova.online` and its `www` alias. Nginx keeps serving traffic throughout.
+After a successful check, the script validates the Nginx configuration and reloads it gracefully.
+
+Check `/var/log/certbot-renew.log` for results. Running `/root/renew-cert.sh --dry-run` uses
+Let's Encrypt staging and leaves the live certificate in place. It still reloads Nginx on success.
 
 ## Database recovery
 

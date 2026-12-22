@@ -140,6 +140,8 @@ jobs:
             docker compose pull nginx certbot frontend backend db
             echo "deploy: building operational helper images"
             docker compose build db-backup
+            echo "deploy: installing certificate renewal without web downtime"
+            bash deploy/install-cert-renewal.sh
             echo "deploy: starting application stack"
             if ! docker compose up -d --remove-orphans; then
               docker compose ps || true

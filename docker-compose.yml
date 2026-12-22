@@ -22,11 +22,12 @@ services:
 
   certbot:
     image: certbot/certbot
+    profiles: [maintenance]
     volumes:
       - certbot_certs:/etc/letsencrypt
       - certbot_www:/var/www/certbot
-    entrypoint: "/bin/sh -c 'trap exit TERM; while :; do certbot renew; sleep 12h & wait $${!}; done'"
-    restart: unless-stopped
+    entrypoint: [certbot]
+    restart: "no"
 
   frontend:
     image: jveselka/fitness-frontend:${IMAGE_TAG:?IMAGE_TAG must be set in .env}
