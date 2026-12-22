@@ -1,7 +1,13 @@
 import { describe, it, expect } from 'vitest'
-import { formatDate, formatShortDate, formatTime, formatCredits, getDayName } from './formatters'
+import { formatCurrency, formatDate, formatShortDate, formatTime, formatCredits, getDayName } from './formatters'
 
 describe('formatters', () => {
+  it('displays halers without changing whole CZK prices', () => {
+    expect(formatCurrency(199.9)).toMatch(/^199,90\s*Kč$/)
+    expect(formatCurrency(199.99)).toMatch(/^199,99\s*Kč$/)
+    expect(formatCurrency(200)).toMatch(/^200\s*Kč$/)
+  })
+
   describe('formatDate — timezone-safe', () => {
     it('formats ISO date as local day without UTC shift', () => {
       // In Prague (UTC+1/+2) a bare date without Tz would shift back one day.

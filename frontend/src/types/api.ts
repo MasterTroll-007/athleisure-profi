@@ -295,6 +295,13 @@ export interface ClientNote {
 }
 
 // Payment types
+export interface PaymentMonthSummary {
+  month: string
+  paidTotal: number
+  paidCount: number
+  pendingCount: number
+}
+
 export interface GopayPayment {
   id: string
   userId: string

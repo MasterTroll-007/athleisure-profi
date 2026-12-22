@@ -1,11 +1,14 @@
 package com.fitness.entity
 
 import jakarta.persistence.*
+import org.hibernate.annotations.DynamicUpdate
 import java.math.BigDecimal
 import java.time.Instant
 import java.util.*
 
 @Entity
+// Write only changed columns so a stale accounting sync cannot revert a concurrent settlement.
+@DynamicUpdate
 @Table(
     name = "stripe_payments",
     indexes = [
@@ -60,5 +63,8 @@ data class StripePayment(
     val createdAt: Instant = Instant.now(),
 
     @Column(name = "updated_at")
-    var updatedAt: Instant = Instant.now()
+    var updatedAt: Instant = Instant.now(),
+
+    @Column(name = "purchased_credits")
+    val purchasedCredits: Int? = null
 )

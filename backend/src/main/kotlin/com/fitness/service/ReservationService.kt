@@ -157,8 +157,9 @@ class ReservationService(
 
     fun getUserReservationsPage(userId: String, scope: String, pageable: Pageable): PageDTO<ReservationDTO> {
         val userUUID = UUID.fromString(userId)
-        val today = LocalDate.now()
-        val now = LocalTime.now()
+        val current = LocalDateTime.now(ReservationBookingRules.BOOKING_ZONE)
+        val today = current.toLocalDate()
+        val now = current.toLocalTime()
         val page = when (scope.lowercase()) {
             "upcoming" -> reservationRepository.findUpcomingByUserId(userUUID, today, now, pageable)
             "past" -> reservationRepository.findPastByUserId(userUUID, today, now, pageable)
@@ -170,7 +171,9 @@ class ReservationService(
     }
 
     fun getUpcomingReservations(userId: String): List<ReservationDTO> {
-        val reservations = reservationRepository.findUpcomingByUserId(UUID.fromString(userId), LocalDate.now())
+        val reservations = reservationRepository.findUpcomingByUserId(
+            UUID.fromString(userId), LocalDate.now(ReservationBookingRules.BOOKING_ZONE)
+        )
         return reservationMapper.toDTOBatch(reservations)
     }
 
@@ -189,8 +192,9 @@ class ReservationService(
             throw org.springframework.security.access.AccessDeniedException("Access denied")
         }
 
-        val reservationInstant = java.time.LocalDateTime.of(reservation.date, reservation.startTime)
-        if (reservationInstant.isBefore(java.time.LocalDateTime.now())) {
+        val now = Instant.now()
+        val start = reservationStart(reservation)
+        if (!start.isAfter(now)) {
             throw IllegalArgumentException("Cannot cancel a past reservation")
         }
 
@@ -205,9 +209,7 @@ class ReservationService(
         val policy = trainerId?.let { cancellationPolicyRepository.findByTrainerId(it) }
 
         // Calculate refund based on policy
-        val reservationDateTime = LocalDateTime.of(reservation.date, reservation.startTime)
-        val now = LocalDateTime.now(ZoneId.systemDefault())
-        val hoursUntil = ChronoUnit.MINUTES.between(now, reservationDateTime) / 60.0
+        val hoursUntil = ChronoUnit.MINUTES.between(now, start) / 60.0
 
         val (refundPercentage, policyApplied) = reservationPolicy.calculateRefundPercentage(policy, hoursUntil)
         val refundAmount = (reservation.creditsUsed * refundPercentage / 100.0).toInt()
@@ -528,9 +530,7 @@ class ReservationService(
         val policy = trainerId?.let { cancellationPolicyRepository.findByTrainerId(it) }
 
         // Calculate refund based on policy
-        val reservationDateTime = LocalDateTime.of(reservation.date, reservation.startTime)
-        val now = LocalDateTime.now(ZoneId.systemDefault())
-        val hoursUntil = ChronoUnit.MINUTES.between(now, reservationDateTime) / 60.0
+        val hoursUntil = ChronoUnit.MINUTES.between(Instant.now(), reservationStart(reservation)) / 60.0
 
         val (refundPercentage, policyApplied) = reservationPolicy.calculateRefundPercentage(policy, hoursUntil)
         val refundAmount = (reservation.creditsUsed * refundPercentage / 100.0).toInt()
@@ -544,4 +544,7 @@ class ReservationService(
             policyApplied = policyApplied
         )
     }
+
+    private fun reservationStart(reservation: Reservation): Instant =
+        reservation.date.atTime(reservation.startTime).atZone(ReservationBookingRules.BOOKING_ZONE).toInstant()
 }

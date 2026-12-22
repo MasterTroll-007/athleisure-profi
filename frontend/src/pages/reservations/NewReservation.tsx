@@ -10,6 +10,7 @@ import { useUserSearch } from '@/hooks/useUserSearch'
 import { useAdminSlotSelection } from '@/hooks/useAdminSlotSelection'
 import { useUserBooking } from '@/hooks/useUserBooking'
 import { getWeekStartForVisibleRange } from '@/utils/calendarWeek'
+import { canCancelReservation } from '@/utils/reservation'
 import {
   MobileCalendarView,
   DesktopCalendarView,
@@ -130,10 +131,7 @@ export default function NewReservation() {
     } else {
       if (slot.data.type === 'reservation') {
         const reservation = slot.data.reservation as Reservation
-        const reservationDateTime = new Date(`${reservation.date}T${reservation.startTime}`)
-        const hoursUntil = (reservationDateTime.getTime() - Date.now()) / (1000 * 60 * 60)
-
-        if (hoursUntil < 24) {
+        if (!canCancelReservation(reservation)) {
           showToast('error', t('myReservations.cancelTooLate'))
           return
         }
@@ -187,6 +185,12 @@ export default function NewReservation() {
     if (!isAdmin) return
     const adminSlotData = slot.data.adminSlot as Slot
     if (!adminSlotData) return
+    if (adminSlotData.currentBookings > 0 || adminSlotData.reservationId) {
+      showToast('info', t('calendar.moveBookedSlot'))
+      adminSlot.selectSlot(adminSlotData)
+      userSearch.reset()
+      return
+    }
 
     const durationMinutes = getSlotDurationMinutes(adminSlotData)
     const [h, m] = newStartTime.split(':').map(Number)
@@ -199,7 +203,7 @@ export default function NewReservation() {
       { id: adminSlotData.id, params: { date: newDate, startTime: newStartTime, endTime: newEndTime } },
       { onError: () => showToast('error', t('calendar.slotMoveError')) }
     )
-  }, [isAdmin, mutations.updateSlot, showToast, t])
+  }, [isAdmin, mutations.updateSlot, showToast, t, adminSlot, userSearch])
 
   // User booking handlers
   const handleConfirmBooking = useCallback(() => {

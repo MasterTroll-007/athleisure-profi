@@ -111,14 +111,12 @@
     "cancel": "Cancel reservation",
     "cancelReservation": "Cancel reservation",
     "cancelConfirm": "Are you sure you want to cancel this reservation?",
-    "cancelSuccess": "Reservation was cancelled",
-    "cancelTooLate": "Reservation can be cancelled at least 24 hours in advance",
-    "creditsRefunded": "Credit was refunded to your account",
-    "refund": "Credit refund",
-    "fullRefund": "Will be refunded: {{credits}} credit(s) (100%)",
-    "partialRefund": "Will be refunded: {{credits}} credit(s) ({{percentage}}%)",
-    "noRefund": "No credits will be refunded (cancellation is too late)",
-    "hoursUntilReservation": "Reservation starts in {{hours}} hours"
+    "cancelSuccess_one": "Reservation cancelled. {{count}} credit refunded.",
+    "cancelSuccess_other": "Reservation cancelled. {{count}} credits refunded.",
+    "cancelTooLate": "You can only cancel a reservation before it starts.",
+    "refund": "Estimated credit refund",
+    "refundUnavailable": "The refund preview is unavailable. You may receive no credits back.",
+    "noRefund": "No credits would be refunded."
   },
   "credits": {
     "title": "Credits",
@@ -136,6 +134,8 @@
     "adminAdjustment": "Admin adjustment",
     "noTransactions": "No transactions",
     "creditsAdded": "Credits have been added!",
+    "paymentUnconfirmed": "Payment has not been confirmed yet. Check your balance again later.",
+    "balanceUnavailable": "Payment is confirmed, but your balance could not be loaded. Reload the page.",
     "purchaseFailed": "Payment failed"
   },
   "profile": {
@@ -921,6 +921,7 @@
     "slotDeleted": "Slot deleted",
     "slotDeleteError": "Failed to delete slot",
     "slotMoveError": "Failed to move slot",
+    "moveBookedSlot": "This slot is booked. Reschedule the reservation in its details.",
     "unlockedSlots": "Unlocked {{count}} slots",
     "unlockWeekError": "Failed to unlock week",
     "templateApplied": "Created {{count}} slots from template",

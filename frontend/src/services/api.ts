@@ -12,6 +12,7 @@ import type {
   PricingItem,
   ClientNote,
   GopayPayment,
+  PaymentMonthSummary,
   PaymentResponse,
   DashboardStats,
   PageDTO,
@@ -240,8 +241,8 @@ export const reservationApi = {
     return data
   },
 
-  getRefundPreview: async (id: string): Promise<CancellationRefundPreview> => {
-    const { data } = await api.get<CancellationRefundPreview>(`/reservations/${id}/refund-preview`)
+  getRefundPreview: async (id: string, signal?: AbortSignal): Promise<CancellationRefundPreview> => {
+    const { data } = await api.get<CancellationRefundPreview>(`/reservations/${id}/refund-preview`, { signal })
     return data
   },
 
@@ -308,6 +309,11 @@ export const creditApi = {
   purchase: async (packageId: string): Promise<PaymentResponse> => {
     const { data } = await api.post<PaymentResponse>('/credits/purchase', { packageId })
     return data
+  },
+
+  getPaymentStatus: async (sessionId: string): Promise<string> => {
+    const { data } = await api.get<{ status: string }>(`/stripe/status/${encodeURIComponent(sessionId)}`)
+    return data.status
   },
 
   simulatePayment: async (paymentId: string): Promise<GopayPayment> => {
@@ -752,6 +758,11 @@ export const adminApi = {
   },
 
   // Payments
+  getPaymentSummary: async (): Promise<PaymentMonthSummary[]> => {
+    const { data } = await api.get<PaymentMonthSummary[]>('/admin/payments/summary')
+    return data
+  },
+
   getPayments: async (page = 0, size = 20): Promise<PageDTO<GopayPayment>> => {
     const { data } = await api.get<PageDTO<GopayPayment>>('/admin/payments', { params: { page, size } })
     return data

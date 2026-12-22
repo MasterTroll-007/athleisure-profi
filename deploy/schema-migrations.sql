@@ -256,6 +256,8 @@ ALTER TABLE stripe_payments ADD COLUMN IF NOT EXISTS stripe_balance_transaction_
 ALTER TABLE stripe_payments ADD COLUMN IF NOT EXISTS stripe_payout_id VARCHAR(255);
 ALTER TABLE stripe_payments ADD COLUMN IF NOT EXISTS stripe_fee_amount DECIMAL(10,2);
 ALTER TABLE stripe_payments ADD COLUMN IF NOT EXISTS stripe_net_amount DECIMAL(10,2);
+-- Existing checkouts can still settle using their signed Stripe session metadata.
+ALTER TABLE stripe_payments ADD COLUMN IF NOT EXISTS purchased_credits INTEGER;
 
 CREATE TABLE IF NOT EXISTS stripe_balance_transactions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -83,6 +83,7 @@ class PaymentMapper(
         return when (stripeStatus.lowercase()) {
             "completed" -> "PAID"
             "pending" -> "CREATED"
+            "processing" -> "PAYMENT_METHOD_CHOSEN"
             "expired" -> "TIMEOUTED"
             "refunded" -> "REFUNDED"
             else -> stripeStatus.uppercase()

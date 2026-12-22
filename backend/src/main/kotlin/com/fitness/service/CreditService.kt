@@ -229,17 +229,18 @@ class CreditService(
         )
         stripePaymentRepository.save(updatedPayment)
 
-        if (payment.creditPackageId != null && payment.userId != null) {
-            val creditPackage = creditPackageRepository.findById(payment.creditPackageId).orElse(null)
-            if (creditPackage != null) {
-                userRepository.updateCredits(payment.userId, creditPackage.credits)
+        if (payment.userId != null) {
+            val creditPackage = payment.creditPackageId?.let { creditPackageRepository.findById(it).orElse(null) }
+            val credits = payment.purchasedCredits ?: creditPackage?.credits
+            if (credits != null) {
+                userRepository.updateCredits(payment.userId, credits)
                 creditTransactionRepository.save(
                     CreditTransaction(
                         userId = payment.userId,
-                        amount = creditPackage.credits,
+                        amount = credits,
                         type = TransactionType.PURCHASE.value,
                         stripePaymentId = payment.stripeSessionId,
-                        note = "Nákup (simulace): ${creditPackage.nameCs}"
+                        note = creditPackage?.let { "Nákup (simulace): ${it.nameCs}" } ?: "Nákup (simulace)"
                     )
                 )
             }
@@ -265,7 +266,8 @@ class CreditService(
                 amount = creditPackage.priceCzk,
                 currency = creditPackage.currency ?: "CZK",
                 status = "completed",
-                creditPackageId = creditPackage.id
+                creditPackageId = creditPackage.id,
+                purchasedCredits = totalCredits
             )
         )
 

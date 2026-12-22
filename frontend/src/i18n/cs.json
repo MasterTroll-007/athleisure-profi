@@ -111,14 +111,13 @@
     "cancel": "Zrušit rezervaci",
     "cancelReservation": "Zrušit rezervaci",
     "cancelConfirm": "Opravdu chcete zrušit tuto rezervaci?",
-    "cancelSuccess": "Rezervace byla zrušena",
-    "cancelTooLate": "Rezervaci lze zrušit nejpozději 24 hodin předem",
-    "creditsRefunded": "Kredit byl vrácen na váš účet",
-    "refund": "Vrácení kreditu",
-    "fullRefund": "Bude vráceno: {{credits}} kredit(ů) (100%)",
-    "partialRefund": "Bude vráceno: {{credits}} kredit(ů) ({{percentage}}%)",
-    "noRefund": "Žádné kredity nebudou vráceny (zrušení je příliš pozdě)",
-    "hoursUntilReservation": "Rezervace začíná za {{hours}} hodin"
+    "cancelSuccess_one": "Rezervace byla zrušena. Byl vrácen {{count}} kredit.",
+    "cancelSuccess_few": "Rezervace byla zrušena. Byly vráceny {{count}} kredity.",
+    "cancelSuccess_other": "Rezervace byla zrušena. Vráceno {{count}} kreditů.",
+    "cancelTooLate": "Rezervaci lze zrušit pouze před začátkem tréninku.",
+    "refund": "Odhad vrácených kreditů",
+    "refundUnavailable": "Náhled vrácení kreditů není dostupný. Je možné, že se vám žádné kredity nevrátí.",
+    "noRefund": "Při zrušení by se vám nevrátily žádné kredity."
   },
   "credits": {
     "title": "Kredity",
@@ -136,6 +135,8 @@
     "adminAdjustment": "Úprava adminem",
     "noTransactions": "Žádné transakce",
     "creditsAdded": "Kredity byly připsány!",
+    "paymentUnconfirmed": "Platba zatím není potvrzená. Zkontrolujte zůstatek později.",
+    "balanceUnavailable": "Platba je potvrzená, ale zůstatek se nepodařilo načíst. Obnovte stránku.",
     "purchaseFailed": "Platba se nezdařila"
   },
   "profile": {
@@ -922,6 +923,7 @@
     "slotDeleted": "Slot smazán",
     "slotDeleteError": "Nepodařilo se smazat slot",
     "slotMoveError": "Nepodařilo se přesunout slot",
+    "moveBookedSlot": "Termín je obsazený. Rezervaci můžete přesunout v detailu.",
     "unlockedSlots": "Odemknuto {{count}} slotů",
     "unlockWeekError": "Nepodařilo se odemknout týden",
     "templateApplied": "Vytvořeno {{count}} slotů ze šablony",

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { reservationApi, adminApi, authApi } from '@/services/api'
 import { useToast } from '@/components/ui/Toast'
 import { useAuthStore } from '@/stores/authStore'
+import { getApiErrorMessage } from '@/utils/errorUtils'
 
 interface UseCalendarMutationsOptions {
   onUserBookingSuccess?: () => void
@@ -12,11 +13,38 @@ interface UseCalendarMutationsOptions {
   onAdminReservationSuccess?: () => void
 }
 
+export function useCancelReservation(options: Pick<UseCalendarMutationsOptions, 'onUserCancelSuccess' | 'onUserCancelError'>) {
+  const { t } = useTranslation()
+  const { showToast } = useToast()
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: reservationApi.cancel,
+    onSuccess: ({ refundAmount }) => {
+      showToast('success', t('myReservations.cancelSuccess', { count: refundAmount }))
+      queryClient.invalidateQueries({ queryKey: ['reservations'] })
+      queryClient.invalidateQueries({ queryKey: ['myReservations'] })
+      queryClient.invalidateQueries({ queryKey: ['availableSlots'] })
+      queryClient.invalidateQueries({ queryKey: ['admin', 'slots'] })
+      const { user, updateUser } = useAuthStore.getState()
+      if (user) {
+        updateUser({ ...user, credits: user.credits + refundAmount })
+      }
+      options.onUserCancelSuccess?.()
+    },
+    onError: (error) => {
+      showToast('error', getApiErrorMessage(error, t('errors.somethingWrong')))
+      options.onUserCancelError?.()
+    },
+  })
+}
+
 export function useCalendarMutations(options: UseCalendarMutationsOptions = {}) {
   const { t } = useTranslation()
   const { showToast } = useToast()
   const queryClient = useQueryClient()
-  const { user, updateUser } = useAuthStore()
+  const { updateUser } = useAuthStore()
+  const cancelReservationMutation = useCancelReservation(options)
 
   const invalidateCalendarQueries = () => {
     queryClient.invalidateQueries({ queryKey: ['availableSlots'] })
@@ -46,23 +74,6 @@ export function useCalendarMutations(options: UseCalendarMutationsOptions = {}) 
       showToast('error', error.response?.data?.error || error.response?.data?.message || t('errors.somethingWrong'))
       queryClient.invalidateQueries({ queryKey: ['user'] })
       refreshUser()
-    },
-  })
-
-  // User: Cancel reservation
-  const cancelReservationMutation = useMutation({
-    mutationFn: reservationApi.cancel,
-    onSuccess: (data) => {
-      showToast('success', t('myReservations.cancelSuccess'))
-      invalidateCalendarQueries()
-      if (user) {
-        updateUser({ ...user, credits: user.credits + data.refundAmount })
-      }
-      options.onUserCancelSuccess?.()
-    },
-    onError: (error: { response?: { data?: { message?: string } } }) => {
-      showToast('error', error.response?.data?.message || t('myReservations.cancelTooLate'))
-      options.onUserCancelError?.()
     },
   })
 

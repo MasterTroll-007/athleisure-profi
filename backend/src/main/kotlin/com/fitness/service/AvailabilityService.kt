@@ -17,6 +17,9 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.util.UUID
 
+// The calendar needs a non-null ID to display an occupied slot. Never expose another client's ID.
+private const val OCCUPIED_BY_OTHER = "00000000-0000-0000-0000-000000000000"
+
 @Service
 class AvailabilityService(
     private val slotRepository: SlotRepository,
@@ -25,7 +28,8 @@ class AvailabilityService(
     private val slotMapper: SlotMapper,
     private val locationRepository: TrainingLocationRepository,
     private val slotPricingItemRepository: SlotPricingItemRepository,
-    private val pricingItemRepository: PricingItemRepository
+    private val pricingItemRepository: PricingItemRepository,
+    private val reservationPolicy: ReservationPolicyService
 ) {
     private fun loadPricingItemsForSlots(slotIds: List<UUID>): Map<UUID, List<PricingItemSummary>> {
         if (slotIds.isEmpty()) return emptyMap()
@@ -59,7 +63,7 @@ class AvailabilityService(
      * Only shows slots from user's trainer.
      * Returns all slots with appropriate availability status:
      * - User's own reservations (isAvailable = false)
-     * - Other's reservations (isAvailable = false, shown as occupied)
+     * - Other clients' bookings occupy the slot only when capacity is reached
      * - Past slots (isAvailable = false)
      * - Free adjacent slots when adjacent booking is enabled (isAvailable = true)
      * - Free non-adjacent slots when adjacent booking is disabled (isAvailable = true)
@@ -98,14 +102,8 @@ class AvailabilityService(
             reservationRepository.findConfirmedByDateAndSlotIdIn(date, slotIds)
         }
 
-        val confirmedSlotIds = confirmedReservations.map { it.slotId }.toSet()
-        val slotToUserId = confirmedReservations.associate { it.slotId to it.userId.toString() }
-
-        // Get trainer's adjacent booking setting
+        val bookingsBySlot = confirmedReservations.groupBy { it.slotId }
         val adjacentRequired = trainer?.adjacentBookingRequired ?: true
-
-        // Get confirmed reservation times for adjacent slot logic.
-        val confirmedReservationTimes = confirmedReservations.map { it.startTime to it.endTime }
 
         val locationIds = slots.mapNotNull { it.locationId }.toSet()
         val locationMap = if (locationIds.isNotEmpty()) {
@@ -114,37 +112,17 @@ class AvailabilityService(
         val pricingItemsMap = loadPricingItemsForSlots(slots.mapNotNull { it.id })
 
         return slots.mapNotNull { slot ->
-            val isPast = isToday && slot.startTime.plusMinutes(15) < now
-            val isConfirmedReservation = confirmedSlotIds.contains(slot.id)
-            val reservedByUserId = if (isConfirmedReservation) slotToUserId[slot.id] else null
-            val isUserReservation = reservedByUserId == userId
-            val isFreeSlot = !isConfirmedReservation
-            val isInsideClientLeadTime = LocalDateTime.of(date, slot.startTime).isBefore(minimumBookableStart)
-
-            // Check if slot is adjacent (only relevant when adjacent restriction is enabled).
-            val isAdjacent = !adjacentRequired ||
-                confirmedReservationTimes.isEmpty() ||
-                confirmedReservationTimes.any { (start, end) ->
-                    slot.startTime == start.minusMinutes(slot.durationMinutes.toLong()) ||
-                        slot.startTime == end
-                }
-
-            // Hide non-adjacent free slots (only when adjacent restriction is on)
-            if (adjacentRequired && isFreeSlot && !isAdjacent) return@mapNotNull null
-
-            // Determine availability
-            val isAvailable = when {
-                // User's own reservation - not available (already booked by them)
-                isUserReservation -> false
-                // Reserved by others - not available
-                isConfirmedReservation -> false
-                // Past slots - not available
-                isPast -> false
-                // Clients can only create new reservations at least 12 hours in advance
-                isInsideClientLeadTime -> false
-                // Free adjacent slot - available
-                else -> true
+            if (adjacentRequired && !reservationPolicy.isAdjacentSlotAllowed(slot, confirmedReservations)) {
+                return@mapNotNull null
             }
+
+            val bookings = bookingsBySlot[slot.id].orEmpty()
+            val isUserReservation = bookings.any { it.userId == user.id }
+            val isFull = bookings.size >= slot.capacity
+            val isPast = isToday && slot.startTime.plusMinutes(15) < now
+            val isInsideClientLeadTime = LocalDateTime.of(date, slot.startTime).isBefore(minimumBookableStart)
+            val isAvailable = slot.status == SlotStatus.UNLOCKED && !user.isBlocked &&
+                !isUserReservation && !isFull && !isPast && !isInsideClientLeadTime
 
             val location = slot.locationId?.let { locationMap[it] }
 
@@ -154,7 +132,11 @@ class AvailabilityService(
                 start = "${date}T${slot.startTime}",
                 end = "${date}T${slot.endTime}",
                 isAvailable = isAvailable,
-                reservedByUserId = reservedByUserId,
+                reservedByUserId = when {
+                    isUserReservation -> userId
+                    isFull -> OCCUPIED_BY_OTHER
+                    else -> null
+                },
                 pricingItems = pricingItemsMap[slot.id] ?: emptyList(),
                 locationId = slot.locationId?.toString(),
                 locationName = location?.nameCs,

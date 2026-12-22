@@ -1,5 +1,23 @@
 import { expect, type Page } from '@playwright/test'
-import { E2E_PASSWORD } from './api'
+import { E2E_PASSWORD, SEEDED_WEEK_START, isoDate } from './api'
+
+function nextClicksToSeededWeek(): number {
+  const today = new Date()
+  const dayOfWeek = today.getDay() === 0 ? 7 : today.getDay()
+  const currentMonday = new Date(today)
+  currentMonday.setDate(today.getDate() - dayOfWeek + 1)
+  const start = new Date(`${isoDate(currentMonday)}T12:00:00`)
+  const target = new Date(`${SEEDED_WEEK_START}T12:00:00`)
+  const weekMs = 7 * 24 * 60 * 60 * 1000
+  return Math.max(0, Math.round((target.getTime() - start.getTime()) / weekMs))
+}
+
+export async function navigateToSeededWeek(page: Page): Promise<void> {
+  for (let i = 0; i < nextClicksToSeededWeek(); i += 1) {
+    await page.getByTestId('calendar-next').click()
+    await page.waitForTimeout(350)
+  }
+}
 
 export async function seedBrowserPreferences(page: Page, calendarView = '7'): Promise<void> {
   await page.addInitScript((view) => {

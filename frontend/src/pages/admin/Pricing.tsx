@@ -413,6 +413,7 @@ export default function Pricing() {
               label={t('admin.priceCzk')}
               type="number"
               min={15}
+              step="0.01"
               {...register('priceCzk')}
               error={errors.priceCzk?.message ? t(errors.priceCzk.message) : undefined}
             />

@@ -30,7 +30,8 @@ data class CheckoutResult(
 private data class CheckoutSessionEventData(
     val sessionId: String,
     val paymentIntentId: String?,
-    val paymentStatus: String?
+    val paymentStatus: String?,
+    val credits: String?
 )
 
 /**
@@ -89,7 +90,7 @@ class StripeService(
                     .setPriceData(
                         SessionCreateParams.LineItem.PriceData.builder()
                             .setCurrency(creditPackage.currency?.lowercase() ?: "czk")
-                            .setUnitAmount(creditPackage.priceCzk.toLong() * 100)  // Convert to cents/halere
+                            .setUnitAmount(creditPackage.priceCzk.movePointRight(2).longValueExact())
                             .setProductData(
                                 SessionCreateParams.LineItem.PriceData.ProductData.builder()
                                     .setName(creditPackage.nameCs)
@@ -116,7 +117,8 @@ class StripeService(
                 amount = creditPackage.priceCzk,
                 currency = creditPackage.currency ?: "CZK",
                 status = "pending",
-                creditPackageId = packageId
+                creditPackageId = packageId,
+                purchasedCredits = totalCredits
             )
         )
 
@@ -225,43 +227,35 @@ class StripeService(
             null
         }
 
-        // Update payment status
-        val updatedPayment = payment.copy(
-            status = "completed",
-            stripePaymentIntentId = paymentIntentId,
-            updatedAt = Instant.now()
+        val userId = checkNotNull(payment.userId) { "Missing user for completed payment" }
+        val creditPackage = payment.creditPackageId?.let { creditPackageRepository.findById(it).orElse(null) }
+        // Checkouts opened before the snapshot migration already carry credits in Stripe.
+        // Only legacy sessions without either source need the original package fallback.
+        val totalCredits = payment.purchasedCredits
+            ?: sessionData.credits?.toInt()
+            ?: checkNotNull(creditPackage?.credits) { "Missing credits for completed payment" }
+        check(totalCredits > 0) { "Invalid credits for completed payment" }
+        // Keeps an existing snapshot and fills in the resolved count for legacy checkouts.
+        stripePaymentRepository.save(
+            payment.copy(
+                status = "completed",
+                stripePaymentIntentId = paymentIntentId,
+                updatedAt = Instant.now(),
+                purchasedCredits = totalCredits
+            )
         )
-        stripePaymentRepository.save(updatedPayment)
-
-        // Add credits to user
-        if (payment.creditPackageId != null && payment.userId != null) {
-            val creditPackage = creditPackageRepository.findById(payment.creditPackageId).orElse(null)
-            if (creditPackage != null) {
-                val totalCredits = creditPackage.credits
-                val rowsUpdated = userRepository.updateCredits(payment.userId, totalCredits)
-                if (rowsUpdated == 0) {
-                    throw IllegalStateException("User not found for completed payment")
-                }
-
-                creditTransactionRepository.save(
-                    CreditTransaction(
-                        userId = payment.userId,
-                        amount = totalCredits,
-                        type = TransactionType.PURCHASE.value,
-                        stripePaymentId = sessionId,
-                        note = "Nákup: ${creditPackage.nameCs}"
-                    )
-                )
-
-                logger.info("Credits added successfully: userId=${payment.userId}, credits=$totalCredits, sessionId=$sessionId")
-            } else {
-                logger.error("Credit package not found: packageId=${payment.creditPackageId}, sessionId=$sessionId")
-                throw IllegalStateException("Credit package not found for completed payment")
-            }
-        } else {
-            logger.error("Missing creditPackageId or userId in payment record: sessionId=$sessionId")
-            throw IllegalStateException("Missing credit package or user for completed payment")
+        check(userRepository.updateCredits(userId, totalCredits) == 1) {
+            "User not found for completed payment"
         }
+        creditTransactionRepository.save(
+            CreditTransaction(
+                userId = userId,
+                amount = totalCredits,
+                type = TransactionType.PURCHASE.value,
+                stripePaymentId = sessionId,
+                note = creditPackage?.let { "Nákup: ${it.nameCs}" } ?: "Nákup kreditů"
+            )
+        )
 
         return WebhookResult.Success
     }
@@ -371,7 +365,9 @@ class StripeService(
             if (stripeObject is Session) {
                 val sessionId = stripeObject.id?.takeIf { it.isNotBlank() }
                 if (sessionId != null) {
-                    return CheckoutSessionEventData(sessionId, stripeObject.paymentIntent, stripeObject.paymentStatus)
+                    return CheckoutSessionEventData(
+                        sessionId, stripeObject.paymentIntent, stripeObject.paymentStatus, stripeObject.metadata?.get("credits")
+                    )
                 }
             }
             logger.warn("Unexpected object type from deserializer: ${stripeObject.javaClass.simpleName}")
@@ -388,7 +384,8 @@ class StripeService(
                 ?: return null
             val paymentIntentId = sessionNode.path("payment_intent").asText(null)?.takeIf { it.isNotBlank() }
             val paymentStatus = sessionNode.path("payment_status").asText(null)?.takeIf { it.isNotBlank() }
-            CheckoutSessionEventData(sessionId, paymentIntentId, paymentStatus)
+            val credits = sessionNode.path("metadata").path("credits").asText(null)
+            CheckoutSessionEventData(sessionId, paymentIntentId, paymentStatus, credits)
         } catch (e: Exception) {
             logger.error("Failed to parse session from raw JSON: ${e.message}", e)
             null

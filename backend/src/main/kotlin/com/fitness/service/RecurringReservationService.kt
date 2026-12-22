@@ -81,13 +81,8 @@ class RecurringReservationService(
         val matchingSlots = mutableListOf<Pair<LocalDate, com.fitness.entity.Slot>>()
         for (i in 0 until request.weeksCount) {
             val date = nextDate.plusWeeks(i.toLong())
-            val slot = slotRepository.findByDateAndStartTimeAndAdminId(date, startTime, trainerId)
-            if (slot != null && slot.status == SlotStatus.UNLOCKED) {
-                val lockedSlot = slotRepository.findByIdForUpdate(slot.id!!)
-                    ?: continue
-                if (lockedSlot.status != SlotStatus.UNLOCKED) {
-                    continue
-                }
+            val lockedSlot = slotRepository.findByDateAndStartTimeAndAdminId(date, startTime, trainerId)
+            if (lockedSlot != null && lockedSlot.status == SlotStatus.UNLOCKED) {
                 if (lockedSlot.date != date || lockedSlot.startTime != startTime || lockedSlot.endTime != endTime) {
                     continue
                 }

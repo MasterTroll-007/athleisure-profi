@@ -6,6 +6,7 @@ import com.fitness.entity.PackageHighlight
 import com.fitness.mapper.CreditPackageMapper
 import com.fitness.mapper.PaymentMapper
 import com.fitness.repository.CreditPackageRepository
+import com.fitness.repository.PaymentMonthSummary
 import com.fitness.repository.StripePaymentRepository
 import com.fitness.security.UserPrincipal
 import com.fitness.util.pageRequest
@@ -153,6 +154,10 @@ class AdminCreditPackageController(
         creditPackageRepository.deleteById(uuid)
         return ResponseEntity.ok(mapOf("message" to "Package deleted"))
     }
+
+    @GetMapping("/payments/summary")
+    fun paymentSummary(@AuthenticationPrincipal principal: UserPrincipal): List<PaymentMonthSummary> =
+        stripePaymentRepository.monthlySummary(UUID.fromString(principal.userId))
 
     @GetMapping("/payments")
     fun getPayments(

@@ -12,7 +12,6 @@ import {
   expectJson,
   findSlot,
   getAdminSlots,
-  isoDate,
   loginApi,
   reservationPayload,
   type AdminSettingsDTO,
@@ -39,6 +38,7 @@ import {
   type WorkoutLogDTO,
 } from '../fixtures/api'
 import { activateE2eUser, queryE2eSql, resetE2eData } from '../fixtures/db'
+import { navigateToSeededWeek } from '../fixtures/ui'
 
 test.use({ viewport: { width: 1440, height: 1000 } })
 
@@ -58,24 +58,6 @@ async function uiLogin(page: Page, email: string): Promise<void> {
   await page.getByTestId('login-password').fill(E2E_PASSWORD)
   await page.getByTestId('login-submit').click()
   await expect(page).not.toHaveURL(/\/login$/, { timeout: 15_000 })
-}
-
-function nextClicksToSeededWeek(): number {
-  const today = new Date()
-  const dayOfWeek = today.getDay() === 0 ? 7 : today.getDay()
-  const currentMonday = new Date(today)
-  currentMonday.setDate(today.getDate() - dayOfWeek + 1)
-  const start = new Date(`${isoDate(currentMonday)}T12:00:00`)
-  const target = new Date(`${SEEDED_WEEK_START}T12:00:00`)
-  const weekMs = 7 * 24 * 60 * 60 * 1000
-  return Math.max(0, Math.round((target.getTime() - start.getTime()) / weekMs))
-}
-
-async function navigateToSeededWeek(page: Page): Promise<void> {
-  for (let i = 0; i < nextClicksToSeededWeek(); i += 1) {
-    await page.getByTestId('calendar-next').click()
-    await page.waitForTimeout(350)
-  }
 }
 
 async function getBalance(request: APIRequestContext, token: string): Promise<number> {

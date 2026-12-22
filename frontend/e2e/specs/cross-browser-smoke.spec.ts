@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { E2E_USERS } from '../fixtures/api'
 import { resetE2eData } from '../fixtures/db'
-import { expectNoHorizontalOverflow, seedBrowserPreferences, uiLogin } from '../fixtures/ui'
+import { expectNoHorizontalOverflow, navigateToSeededWeek, seedBrowserPreferences, uiLogin } from '../fixtures/ui'
 
 test.beforeEach(async ({ page }) => {
   await resetE2eData()
@@ -20,6 +20,7 @@ test('client calendar renders in secondary desktop browsers', async ({ page }) =
   await spaNavigate(page, '/calendar')
 
   await expect(page.getByTestId('reservation-calendar-page')).toBeVisible()
+  await navigateToSeededWeek(page)
   await expect(page.locator('[data-testid="reservation-slot"]').first()).toBeVisible({ timeout: 15_000 })
   await expectNoHorizontalOverflow(page)
 })

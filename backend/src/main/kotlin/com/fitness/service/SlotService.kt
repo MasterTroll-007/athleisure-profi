@@ -16,6 +16,8 @@ import com.fitness.repository.UserRepository
 import jakarta.persistence.EntityManager
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionSynchronization
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
@@ -239,9 +241,20 @@ class SlotService(
 
     @Transactional
     fun updateSlot(id: UUID, request: UpdateSlotRequest, adminId: UUID): SlotDTO {
-        val slot = slotRepository.findById(id)
-            .orElseThrow { IllegalArgumentException("Slot not found") }
+        val slot = slotRepository.findByIdForUpdate(id)
+            ?: throw IllegalArgumentException("Slot not found")
         requireSlotOwnedByAdmin(slot, adminId)
+
+        val date = request.date?.let { LocalDate.parse(it) } ?: slot.date
+        val startTime = request.startTime?.let { LocalTime.parse(it) } ?: slot.startTime
+        val endTime = request.endTime?.let { LocalTime.parse(it) } ?: slot.endTime
+        val timeChanged = date != slot.date || startTime != slot.startTime || endTime != slot.endTime
+        if (timeChanged && reservationRepository.existsBySlotIdAndStatusNot(id, "cancelled")) {
+            throw IllegalArgumentException("Cannot move a booked slot. Reschedule the reservation instead.")
+        }
+        slot.date = date
+        slot.startTime = startTime
+        slot.endTime = endTime
 
         request.status?.let {
             slot.status = SlotStatus.valueOf(it.uppercase())
@@ -253,15 +266,6 @@ class SlotService(
             val assignedUserId = if (it.isBlank()) null else UUID.fromString(it)
             slotPolicy.requireClientOwnedByAdmin(assignedUserId, adminId)
             slot.assignedUserId = assignedUserId
-        }
-        request.date?.let {
-            slot.date = LocalDate.parse(it)
-        }
-        request.startTime?.let {
-            slot.startTime = LocalTime.parse(it)
-        }
-        request.endTime?.let {
-            slot.endTime = LocalTime.parse(it)
         }
         when {
             request.clearLocation == true -> slot.locationId = null
@@ -302,11 +306,11 @@ class SlotService(
         val pricingItems = slotPricingService.loadPricingItemsForSlots(listOf(savedSlotId))[savedSlotId] ?: emptyList()
         val location = savedSlot.locationId?.let { locationRepository.findById(it).orElse(null) }
 
-        // Match reservation by slotId first, fall back to date-time matching
-        val confirmedReservations = reservationRepository.findByDateRange(savedSlot.date, savedSlot.date)
+        // Only legacy reservations without a slot ID need a time-based match.
+        val confirmedReservations = reservationRepository.findByDateRangeForAdmin(savedSlot.date, savedSlot.date, adminId)
             .filter { it.status == "confirmed" }
         val reservation = confirmedReservations.find { it.slotId == savedSlot.id }
-            ?: confirmedReservations.find { it.date == savedSlot.date && it.startTime == savedSlot.startTime }
+            ?: confirmedReservations.find { it.slotId == null && it.startTime == savedSlot.startTime }
 
         val currentBookings = confirmedReservations.count { it.slotId == savedSlot.id }
 
@@ -360,12 +364,11 @@ class SlotService(
         cancellationReason: String? = null,
         refundNote: String = "Vrácení kreditů - slot zrušen trenérem"
     ) {
-        val slot = slotRepository.findById(id)
-            .orElseThrow { IllegalArgumentException("Slot not found") }
+        val slot = slotRepository.findByIdForUpdate(id)
+            ?: throw IllegalArgumentException("Slot not found")
         requireSlotOwnedByAdmin(slot, adminId)
 
-        // Cancel all confirmed reservations and refund credits
-        val confirmedReservations = reservationRepository.findConfirmedBySlotId(id)
+        val confirmedReservations = reservationRepository.findConfirmedForSlotDeletion(id)
         if (confirmedReservations.isNotEmpty()) {
             val userIds = confirmedReservations.map { it.userId }.distinct()
             val usersMap = userRepository.findAllById(userIds).associateBy { it.id }
@@ -403,18 +406,23 @@ class SlotService(
                         creditsRefunded = reservation.creditsUsed.coerceAtLeast(0),
                         reason = cancellationReason ?: "slot_deleted"
                     )
-                    try {
-                        emailService.sendSlotCancelledByTrainerEmail(
-                            to = user.email,
-                            firstName = user.firstName,
-                            date = formattedDate,
-                            time = formattedTime,
-                            creditsRefunded = reservation.creditsUsed,
-                            reason = cancellationReason
-                        )
-                    } catch (e: Exception) {
-                        logger.error("Failed to send slot cancellation email to ${user.email}", e)
-                    }
+                    // A later slot in the same transaction can still fail and roll this cancellation back.
+                    TransactionSynchronizationManager.registerSynchronization(object : TransactionSynchronization {
+                        override fun afterCommit() {
+                            try {
+                                emailService.sendSlotCancelledByTrainerEmail(
+                                    to = user.email,
+                                    firstName = user.firstName,
+                                    date = formattedDate,
+                                    time = formattedTime,
+                                    creditsRefunded = reservation.creditsUsed,
+                                    reason = cancellationReason
+                                )
+                            } catch (e: Exception) {
+                                logger.error("Failed to send slot cancellation email to ${user.email}", e)
+                            }
+                        }
+                    })
                 }
             }
         }

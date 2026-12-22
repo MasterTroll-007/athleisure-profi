@@ -9,10 +9,15 @@
     "edit": "Upraviť",
     "buy": "Kúpiť",
     "back": "Späť",
+    "previous": "Predchádzajúca",
     "next": "Ďalej",
     "close": "Zavrieť",
     "search": "Hľadať",
     "noResults": "Žiadne výsledky"
+  },
+  "pagination": {
+    "range": "Zobrazené {{from}}-{{to}} z {{total}}",
+    "page": "Strana {{page}} z {{total}}"
   },
   "nav": {
     "home": "Domov",
@@ -99,10 +104,13 @@
     "cancel": "Zrušiť rezerváciu",
     "cancelReservation": "Zrušiť rezerváciu",
     "cancelConfirm": "Naozaj chcete zrušiť túto rezerváciu?",
-    "cancelSuccess": "Rezervácia bola zrušená",
-    "cancelTooLate": "Rezerváciu je možné zrušiť najneskôr 24 hodín vopred",
-    "creditsRefunded": "Tréning bol vrátený na váš účet",
-    "refund": "Vrátenie tréningu"
+    "cancelSuccess_one": "Rezervácia bola zrušená. Bol vrátený {{count}} kredit.",
+    "cancelSuccess_few": "Rezervácia bola zrušená. Boli vrátené {{count}} kredity.",
+    "cancelSuccess_other": "Rezervácia bola zrušená. Vrátených {{count}} kreditov.",
+    "cancelTooLate": "Rezerváciu je možné zrušiť iba pred začiatkom tréningu.",
+    "refund": "Odhad vrátených kreditov",
+    "refundUnavailable": "Náhľad vrátenia kreditov nie je dostupný. Je možné, že sa vám žiadne kredity nevrátia.",
+    "noRefund": "Pri zrušení by sa vám nevrátili žiadne kredity."
   },
   "credits": {
     "title": "Tréningy",
@@ -114,6 +122,10 @@
     "savePercent": "Ušetríte {{percent}}%",
     "history": "História transakcií",
     "purchase": "Nákup tréningov",
+    "creditsAdded": "Kredity boli pripísané!",
+    "purchaseFailed": "Platba sa nepodarila",
+    "paymentUnconfirmed": "Platba zatiaľ nie je potvrdená. Skontrolujte zostatok neskôr.",
+    "balanceUnavailable": "Platba je potvrdená, ale zostatok sa nepodarilo načítať. Obnovte stránku.",
     "reservation": "Rezervácia tréningu",
     "planPurchase": "Nákup plánu",
     "refund": "Vrátenie tréningu",
@@ -381,6 +393,7 @@
     "slotDeleted": "Slot zmazaný",
     "slotDeleteError": "Nepodarilo sa zmazať slot",
     "slotMoveError": "Nepodarilo sa presunúť slot",
+    "moveBookedSlot": "Termín je obsadený. Rezerváciu môžete presunúť v detaile.",
     "unlockedSlots": "Odomknutých {{count}} slotov",
     "unlockWeekError": "Nepodarilo sa odomknúť týždeň",
     "templateApplied": "Vytvorených {{count}} slotov zo šablóny",

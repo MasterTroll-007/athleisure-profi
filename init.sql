@@ -163,6 +163,7 @@ CREATE TABLE stripe_payments (
     currency VARCHAR(3) DEFAULT 'CZK',
     status VARCHAR(30) NOT NULL,
     credit_package_id UUID REFERENCES credit_packages(id) ON DELETE SET NULL,
+    purchased_credits INTEGER,
     created_at TIMESTAMP DEFAULT NOW(),
     updated_at TIMESTAMP DEFAULT NOW()
 );

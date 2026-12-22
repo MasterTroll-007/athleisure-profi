@@ -1,7 +1,9 @@
+import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { MapPin } from 'lucide-react'
-import { Modal, Button } from '@/components/ui'
-import { formatCredits, formatTime } from '@/utils/formatters'
+import { Modal, Button, Spinner } from '@/components/ui'
+import { reservationApi } from '@/services/api'
+import { formatTime } from '@/utils/formatters'
 import type { Reservation } from '@/types/api'
 
 interface CancelReservationModalProps {
@@ -20,6 +22,14 @@ export function CancelReservationModal({
   onClose,
 }: CancelReservationModalProps) {
   const { t, i18n } = useTranslation()
+  const { data, isFetching, isError } = useQuery({
+    queryKey: ['refundPreview', reservation?.id],
+    queryFn: ({ signal }) => reservationApi.getRefundPreview(reservation!.id, signal),
+    enabled: isOpen && !!reservation,
+    gcTime: 0,
+    retry: false,
+  })
+  const preview = !isFetching && !isError && data?.reservationId === reservation?.id ? data : undefined
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title={t('myReservations.cancelReservation')} size="sm">
@@ -42,6 +52,11 @@ export function CancelReservationModal({
             <p className="font-mono font-semibold text-lg text-neutral-900 dark:text-white">
               {formatTime(reservation.startTime)} - {formatTime(reservation.endTime)}
             </p>
+            {preview && preview.hoursUntilReservation >= 1 && (
+              <p className="text-sm text-neutral-500 dark:text-neutral-400">
+                {new Intl.RelativeTimeFormat(i18n.language).format(Math.floor(preview.hoursUntilReservation), 'hour')}
+              </p>
+            )}
           </div>
           {reservation.locationName && (
             <div className="p-4 bg-neutral-50 dark:bg-dark-surface rounded-lg">
@@ -66,17 +81,31 @@ export function CancelReservationModal({
               </div>
             </div>
           )}
-          <div className="p-4 bg-green-50 dark:bg-green-900/20 rounded-lg">
-            <p className="text-sm text-green-600 dark:text-green-400 mb-1">{t('credits.refund')}</p>
-            <p className="font-semibold text-green-700 dark:text-green-300">
-              +{formatCredits(reservation.creditsUsed, i18n.language)}
-            </p>
+          <div aria-live="polite">
+            {isFetching ? (
+              <Spinner className="mx-auto" />
+            ) : !preview ? (
+              <p className="text-sm text-amber-700 dark:text-amber-300">
+                {t('myReservations.refundUnavailable')}
+              </p>
+            ) : preview.refundAmount > 0 ? (
+              <div className={`p-3 rounded-lg ${preview.refundPercentage === 100
+                ? 'bg-green-50 text-green-700 dark:bg-green-900/20 dark:text-green-300'
+                : 'bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-300'}`}>
+                <p className="text-sm">{t('myReservations.refund')}</p>
+                <p className="font-semibold">+{preview.refundAmount} ({preview.refundPercentage}%)</p>
+              </div>
+            ) : (
+              <p className="p-3 rounded-lg text-sm bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-300">
+                {t('myReservations.noRefund')}
+              </p>
+            )}
           </div>
           <div className="flex flex-col-reverse gap-3 pt-2 sm:flex-row">
             <Button variant="secondary" className="flex-1" onClick={onClose}>
-              {t('common.cancel')}
+              {t('common.back')}
             </Button>
-            <Button variant="danger" className="flex-1" onClick={onConfirm} isLoading={isLoading}>
+            <Button variant="danger" className="flex-1" onClick={onConfirm} isLoading={isLoading} disabled={isFetching}>
               {t('myReservations.cancelReservation')}
             </Button>
           </div>

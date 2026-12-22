@@ -216,7 +216,7 @@ class AccountingExportService(
                 clientName(user),
                 payment.creditPackageId?.toString().orEmpty(),
                 creditPackage?.nameCs.orEmpty(),
-                creditPackage?.credits?.toString().orEmpty(),
+                paymentCredits(payment, packages)?.toString().orEmpty(),
                 payment.status,
                 money(payment.amount),
                 fee?.let { money(it) }.orEmpty(),
@@ -407,7 +407,7 @@ class AccountingExportService(
                     htmlMoney(items.sumOfMoney { it.amount }),
                     htmlMoney(items.sumOfMoney { paymentFee(it, balanceTransactions) ?: BigDecimal.ZERO }),
                     htmlMoney(items.sumOfMoney { paymentNet(it, balanceTransactions) ?: it.amount }),
-                    items.sumOf { packages[it.creditPackageId]?.credits ?: 0 }.toString()
+                    items.sumOf { paymentCredits(it, packages) ?: 0 }.toString()
                 )
             }
         val packageRows = completedPayments
@@ -417,7 +417,7 @@ class AccountingExportService(
                 listOf(
                     html(creditPackage?.nameCs ?: "Neznámý balíček"),
                     items.size.toString(),
-                    items.sumOf { creditPackage?.credits ?: 0 }.toString(),
+                    items.sumOf { paymentCredits(it, packages) ?: 0 }.toString(),
                     htmlMoney(items.sumOfMoney { it.amount }),
                     htmlMoney(items.sumOfMoney { paymentFee(it, balanceTransactions) ?: BigDecimal.ZERO }),
                     htmlMoney(items.sumOfMoney { paymentNet(it, balanceTransactions) ?: it.amount })
@@ -434,7 +434,7 @@ class AccountingExportService(
                     html(clientName(user).ifBlank { user?.email ?: "Neznámý klient" }),
                     html(user?.email.orEmpty()),
                     html(creditPackage?.nameCs.orEmpty()),
-                    html(creditPackage?.credits?.toString().orEmpty()),
+                    html(paymentCredits(payment, packages)?.toString().orEmpty()),
                     html(payment.status),
                     htmlMoney(payment.amount),
                     paymentFee(payment, balanceTransactions)?.let { htmlMoney(it) } ?: "-",
@@ -785,6 +785,10 @@ class AccountingExportService(
             </section>
         """.trimIndent()
     }
+
+    // Payments from before the snapshot only know the package's current credits.
+    private fun paymentCredits(payment: StripePayment, packages: Map<UUID?, CreditPackage>): Int? =
+        payment.purchasedCredits ?: packages[payment.creditPackageId]?.credits
 
     private fun paymentFee(
         payment: StripePayment,

@@ -8,8 +8,16 @@ import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Lock
 import org.springframework.data.jpa.repository.Query
 import org.springframework.stereotype.Repository
+import java.math.BigDecimal
 import java.time.Instant
 import java.util.*
+
+interface PaymentMonthSummary {
+    val month: String
+    val paidTotal: BigDecimal
+    val paidCount: Long
+    val pendingCount: Long
+}
 
 @Repository
 interface StripePaymentRepository : JpaRepository<StripePayment, UUID> {
@@ -46,6 +54,18 @@ interface StripePaymentRepository : JpaRepository<StripePayment, UUID> {
         """
     )
     fun findByTrainerIdOrderByCreatedAtDesc(trainerId: UUID, pageable: Pageable): Page<StripePayment>
+
+    @Query(value = """
+        SELECT to_char(CAST(p.created_at AS timestamptz) AT TIME ZONE 'Europe/Prague', 'YYYY-MM') AS month,
+               COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'completed'), 0) AS "paidTotal",
+               COUNT(*) FILTER (WHERE p.status = 'completed') AS "paidCount",
+               COUNT(*) FILTER (WHERE p.status IN ('pending', 'processing')) AS "pendingCount"
+        FROM stripe_payments p
+        WHERE p.user_id IN (SELECT id FROM users WHERE trainer_id = :trainerId)
+           OR p.credit_package_id IN (SELECT id FROM credit_packages WHERE trainer_id = :trainerId)
+        GROUP BY 1
+    """, nativeQuery = true)
+    fun monthlySummary(trainerId: UUID): List<PaymentMonthSummary>
 
     @Query("""
         SELECT p FROM StripePayment p
