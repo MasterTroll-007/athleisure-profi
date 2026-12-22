@@ -423,13 +423,14 @@ export function AdminSlotDetailModal({
                   <div className="space-y-2">
                     <Textarea
                       value={noteText}
+                      disabled={isNoteSaving}
                       onChange={(e) => onNoteChange(e.target.value)}
                       placeholder={t('calendar.writeNote')}
                       className="resize-none"
                       rows={3}
                     />
                     <div className="flex flex-col-reverse gap-2 sm:flex-row">
-                      <Button variant="secondary" size="sm" className="flex-1" onClick={onCancelEditNote}>
+                      <Button variant="secondary" size="sm" className="flex-1" onClick={onCancelEditNote} disabled={isNoteSaving}>
                         {t('common.cancel')}
                       </Button>
                       <Button size="sm" className="flex-1" onClick={onSaveNote} isLoading={isNoteSaving}>

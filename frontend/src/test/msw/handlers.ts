@@ -46,6 +46,9 @@ export const handlers = [
   http.post('/api/auth/login', async () => HttpResponse.json(fakeAuthResponse(fakeClientUser))),
 
   http.get('/api/auth/me', () => HttpResponse.json(fakeClientUser)),
+  http.get('/api/credits/balance', () =>
+    HttpResponse.json({ userId: fakeClientUser.id, balance: fakeClientUser.credits })
+  ),
 
   http.post('/api/auth/logout', () => HttpResponse.json({ message: 'ok' })),
 

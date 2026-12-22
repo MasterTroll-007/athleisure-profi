@@ -84,6 +84,22 @@ class PaymentMapperTest {
     }
 
     @Test
+    fun `payment list and detail retain checkout names after renaming or deleting packages`() {
+        val packageId = UUID.randomUUID()
+        val renamed = creditPackage(packageId, nameCs = "Nový balíček – 6 kreditů")
+        val legacy = payment(UUID.randomUUID(), null, packageId, "completed")
+        val purchased = legacy.copy(id = UUID.randomUUID(), purchasedPackageName = "5 kreditů")
+        val deleted = purchased.copy(id = UUID.randomUUID(), creditPackageId = null)
+        every { creditPackageRepository.findById(packageId) } returns Optional.of(renamed)
+        every { creditPackageRepository.findAllById(listOf(packageId)) } returns listOf(renamed)
+
+        assertEquals("5 kreditů", mapper.toAdminDTO(purchased).creditPackageName)
+        assertEquals("5 kreditů", mapper.toAdminDTO(deleted).creditPackageName)
+        val list = mapper.toAdminDTOBatch(listOf(purchased, deleted, legacy, legacy.copy(creditPackageId = null)))
+        assertEquals(listOf("5 kreditů", "5 kreditů", renamed.nameCs, null), list.map { it.creditPackageName })
+    }
+
+    @Test
     fun `toAdminDTOBatch fetches related users and packages once`() {
         val userId = UUID.randomUUID()
         val missingUserId = UUID.randomUUID()

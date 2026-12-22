@@ -69,5 +69,12 @@ data class StripePayment(
     val purchasedCredits: Int? = null,
 
     @Column(name = "seller_id", updatable = false)
-    val sellerId: UUID? = null
-)
+    val sellerId: UUID? = null,
+
+    @Column(name = "purchased_package_name", updatable = false)
+    val purchasedPackageName: String? = null
+) {
+    // Only older checkouts need the current package name as a display fallback.
+    fun packageDisplayName(currentPackage: CreditPackage?): String? =
+        purchasedPackageName ?: currentPackage?.nameCs
+}

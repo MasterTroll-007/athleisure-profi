@@ -242,7 +242,7 @@ class CreditService(
                     amount = credits,
                     type = TransactionType.PURCHASE.value,
                     stripePaymentId = payment.stripeSessionId,
-                    note = creditPackage?.let { "Nákup (simulace): ${it.nameCs}" } ?: "Nákup (simulace)"
+                    note = payment.packageDisplayName(creditPackage)?.let { "Nákup (simulace): $it" } ?: "Nákup (simulace)"
                 )
             )
         }
@@ -269,6 +269,7 @@ class CreditService(
                 status = "completed",
                 creditPackageId = creditPackage.id,
                 sellerId = creditPackage.trainerId,
+                purchasedPackageName = creditPackage.nameCs,
                 purchasedCredits = totalCredits
             )
         )

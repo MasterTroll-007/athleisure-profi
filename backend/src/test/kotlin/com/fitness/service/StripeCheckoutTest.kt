@@ -124,14 +124,20 @@ class StripeCheckoutTest {
     }
 
     @Test
-    fun `Stripe and simulation both retain the package seller at checkout`() {
-        checkout()
+    fun `Stripe and simulation both retain the package seller and Czech name at checkout`() {
+        pack = pack.copy(nameCs = "10 kreditů", nameEn = "10 credits")
+        val params = checkout()
         assertThat(payment.sellerId).isEqualTo(trainerId)
+        assertThat(payment.purchasedPackageName).isEqualTo("10 kreditů")
+        assertThat(params.lineItems.single().priceData.productData.name).isEqualTo(payment.purchasedPackageName)
 
         config.simulationEnabled = true
+        pack = pack.copy(nameCs = "Nový balíček")
         credits.purchaseCredits(userId.toString(), packageId.toString())
         assertThat(payment.status).isEqualTo("completed")
         assertThat(payment.sellerId).isEqualTo(trainerId)
+        assertThat(payment.purchasedPackageName).isEqualTo("Nový balíček")
+        assertThat(entries.single().note).isEqualTo("Nákup: Nový balíček")
         assertThat(changes).containsExactly(10)
     }
 
@@ -151,11 +157,13 @@ class StripeCheckoutTest {
 
     @Test
     fun `an edited package cannot change a purchase even on webhook redelivery`() {
+        pack = pack.copy(nameCs = "10 kreditů", nameEn = "10 credits")
         checkout()
-        pack = pack.copy(credits = 6)
+        pack = pack.copy(nameCs = "Nový balíček – 6 kreditů", credits = 6)
         repeat(2) { settle(mapOf("credits" to "6")) }
         assertThat(changes).containsExactly(10)
         assertThat(entries.map { it.amount }).containsExactly(10)
+        assertThat(entries.single().note).isEqualTo("Nákup: 10 kreditů")
     }
 
     @Test
@@ -165,6 +173,7 @@ class StripeCheckoutTest {
         settle()
         assertThat(changes).containsExactly(10)
         assertThat(entries.map { it.amount }).containsExactly(10)
+        assertThat(entries.single().note).isEqualTo("Nákup: Test")
     }
 
     @Test
@@ -186,15 +195,17 @@ class StripeCheckoutTest {
     @Test
     fun `simulated settlement credits the snapshot once after the package is edited or deleted`() {
         config.simulationEnabled = true
-        pack = pack.copy(credits = 6)
+        checkout()
+        pack = pack.copy(nameCs = "Nový balíček", credits = 6)
 
         listOf(packageId, null).forEach { id ->
-            payment = payment.copy(status = "pending", creditPackageId = id, purchasedCredits = 10)
+            payment = payment.copy(status = "pending", creditPackageId = id)
             repeat(2) { credits.simulatePaymentSuccess("cs_example", userId.toString()) }
         }
 
         assertThat(changes).containsExactly(10, 10)
         assertThat(entries.map { it.amount }).containsExactly(10, 10)
+        assertThat(entries.map { it.note }).containsExactly("Nákup (simulace): Test", "Nákup (simulace): Test")
     }
 
     @Test
@@ -202,5 +213,7 @@ class StripeCheckoutTest {
         repeat(2) { settle() }
         assertThat(changes).containsExactly(10)
         assertThat(entries.map { it.amount }).containsExactly(10)
+        assertThat(entries.single().note).isEqualTo("Nákup: Test")
+        assertThat(payment.purchasedPackageName).isNull()
     }
 }

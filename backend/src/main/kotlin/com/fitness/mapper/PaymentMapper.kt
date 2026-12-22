@@ -32,7 +32,7 @@ class PaymentMapper(
             currency = payment.currency,
             state = mapStripeStatusToLegacy(payment.status),
             creditPackageId = payment.creditPackageId?.toString(),
-            creditPackageName = creditPackage?.nameCs,
+            creditPackageName = payment.packageDisplayName(creditPackage),
             createdAt = payment.createdAt.toString(),
             updatedAt = payment.updatedAt.toString()
         )

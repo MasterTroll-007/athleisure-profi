@@ -168,6 +168,7 @@ CREATE TABLE stripe_payments (
     status VARCHAR(30) NOT NULL,
     credit_package_id UUID REFERENCES credit_packages(id) ON DELETE SET NULL,
     purchased_credits INTEGER,
+    purchased_package_name VARCHAR(255),
     seller_id UUID,
     created_at TIMESTAMP DEFAULT NOW(),
     updated_at TIMESTAMP DEFAULT NOW()

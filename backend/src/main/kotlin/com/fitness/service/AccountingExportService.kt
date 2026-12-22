@@ -215,7 +215,7 @@ class AccountingExportService(
                 user?.email.orEmpty(),
                 clientName(user),
                 payment.creditPackageId?.toString().orEmpty(),
-                creditPackage?.nameCs.orEmpty(),
+                payment.packageDisplayName(creditPackage).orEmpty(),
                 paymentCredits(payment, packages)?.toString().orEmpty(),
                 payment.status,
                 money(payment.amount),
@@ -411,11 +411,11 @@ class AccountingExportService(
                 )
             }
         val packageRows = completedPayments
-            .groupBy { it.creditPackageId }
-            .map { (packageId, items) ->
-                val creditPackage = packages[packageId]
+            .groupBy { it.creditPackageId to it.packageDisplayName(packages[it.creditPackageId]) }
+            .map { (key, items) ->
+                val (_, packageName) = key
                 listOf(
-                    html(creditPackage?.nameCs ?: "Neznámý balíček"),
+                    html(packageName ?: "Neznámý balíček"),
                     items.size.toString(),
                     items.sumOf { paymentCredits(it, packages) ?: 0 }.toString(),
                     htmlMoney(items.sumOfMoney { it.amount }),
@@ -433,7 +433,7 @@ class AccountingExportService(
                     displayDateTime(payment.createdAt),
                     html(clientName(user).ifBlank { user?.email ?: "Neznámý klient" }),
                     html(user?.email.orEmpty()),
-                    html(creditPackage?.nameCs.orEmpty()),
+                    html(payment.packageDisplayName(creditPackage).orEmpty()),
                     html(paymentCredits(payment, packages)?.toString().orEmpty()),
                     html(payment.status),
                     htmlMoney(payment.amount),

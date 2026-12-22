@@ -6,13 +6,14 @@ import { isAxiosError } from 'axios'
 import { CreditCard,Check, Download, TrendingUp, Star } from 'lucide-react'
 import { Card, Button, Badge, Spinner, Pagination } from '@/components/ui'
 import { useToast } from '@/components/ui/Toast'
-import { creditApi, authApi } from '@/services/api'
+import { refreshAfterCreditChange, useCreditBalance } from '@/hooks/useCreditBalance'
+import { creditApi } from '@/services/api'
 import { useAuthStore } from '@/stores/authStore'
 import { formatCredits, formatCurrency } from '@/utils/formatters'
 
 export default function BuyCredits() {
   const { t, i18n } = useTranslation()
-  const { user, updateUser } = useAuthStore()
+  const { user } = useAuthStore()
   const { showToast } = useToast()
   const queryClient = useQueryClient()
   const [purchasingId, setPurchasingId] = useState<string | null>(null)
@@ -20,6 +21,7 @@ export default function BuyCredits() {
   const [params, setParams] = useSearchParams()
   const sessionId = params.get('payment') === 'success' ? params.get('session_id') : null
   const userId = user?.id
+  useCreditBalance(!!sessionId)
 
   // Checkout can redirect before the webhook has credited the account.
   useEffect(() => {
@@ -51,11 +53,9 @@ export default function BuyCredits() {
         showToast('error', t('credits.purchaseFailed'))
         return
       }
-      queryClient.invalidateQueries({ queryKey: ['credits'] })
       try {
-        const current = await authApi.getMe()
-        if (stopped || current.id !== userId) return
-        updateUser(current)
+        const refreshed = await refreshAfterCreditChange(queryClient, userId)
+        if (stopped || !refreshed) return
         showToast('success', t('credits.creditsAdded'))
       } catch {
         if (stopped) return
@@ -71,16 +71,17 @@ export default function BuyCredits() {
       stopped = true
       window.clearTimeout(timer)
     }
-  }, [sessionId, userId, updateUser, queryClient, params, setParams, showToast, t])
+  }, [sessionId, userId, queryClient, params, setParams, showToast, t])
 
   const { data: packages, isLoading: packagesLoading } = useQuery({
-    queryKey: ['creditPackages'],
+    queryKey: ['creditPackages', userId],
     queryFn: creditApi.getPackages,
   })
 
   const { data: transactions, isFetching: isTransactionsFetching } = useQuery({
-    queryKey: ['credits', 'history', transactionPage],
+    queryKey: ['credits', 'history', userId, 10, transactionPage],
     queryFn: () => creditApi.getHistory(10, transactionPage),
+    refetchOnWindowFocus: true,
   })
 
   const purchaseMutation = useMutation({
@@ -89,10 +90,7 @@ export default function BuyCredits() {
       // Check if payment was completed directly (demo mode)
       if (data.status === 'completed') {
         showToast('success', t('credits.creditsAdded'))
-        queryClient.invalidateQueries({ queryKey: ['credits'] })
-        // Refresh user data
-        const userData = await authApi.getMe()
-        updateUser(userData)
+        await refreshAfterCreditChange(queryClient, userId)
       } else if (data.gwUrl) {
         // Redirect to GoPay
         window.location.href = data.gwUrl
@@ -101,9 +99,7 @@ export default function BuyCredits() {
         try {
           await creditApi.simulatePayment(data.paymentId)
           showToast('success', t('credits.creditsAdded'))
-          queryClient.invalidateQueries({ queryKey: ['credits'] })
-          const userData = await authApi.getMe()
-          updateUser(userData)
+          await refreshAfterCreditChange(queryClient, userId)
         } catch {
           showToast('error', t('credits.purchaseFailed'))
         }

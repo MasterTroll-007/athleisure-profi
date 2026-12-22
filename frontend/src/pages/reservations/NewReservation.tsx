@@ -4,6 +4,7 @@ import type { CalendarSlot } from '@/components/ui'
 import { useToast } from '@/components/ui/Toast'
 import { useAuthStore } from '@/stores/authStore'
 import { useCalendarQueries } from '@/hooks/useCalendarQueries'
+import { useCreditBalance } from '@/hooks/useCreditBalance'
 import { useCalendarMutations } from '@/hooks/useCalendarMutations'
 import { useCalendarEvents } from '@/hooks/useCalendarEvents'
 import { useUserSearch } from '@/hooks/useUserSearch'
@@ -52,6 +53,7 @@ const formatDateLocal = (date: Date): string => {
 export default function NewReservation() {
   const { t } = useTranslation()
   const { user } = useAuthStore()
+  useCreditBalance()
   const { showToast } = useToast()
 
   const isAdmin = user?.role === 'admin'
@@ -108,6 +110,7 @@ export default function NewReservation() {
       adminSlot.closeSlotModal()
       userSearch.reset()
     },
+    onAdminNoteSuccess: adminSlot.applySavedNote,
   })
 
   // Events
@@ -297,13 +300,12 @@ export default function NewReservation() {
   }, [adminSlot.selectedAdminSlot, adminSlot.cancelWithRefund, mutations.adminCancelReservation])
 
   const handleSaveNote = useCallback(() => {
-    if (!adminSlot.selectedAdminSlot?.reservationId) return
+    if (!adminSlot.noteDraft) return
     mutations.updateNote.mutate({
-      id: adminSlot.selectedAdminSlot.reservationId,
-      note: adminSlot.noteText || null,
+      id: adminSlot.noteDraft.reservationId,
+      note: adminSlot.noteDraft.text || null,
     })
-    adminSlot.setIsEditingNote(false)
-  }, [adminSlot, mutations.updateNote])
+  }, [adminSlot.noteDraft, mutations.updateNote])
 
   const handleSaveSlotEdit = useCallback(() => {
     const current = adminSlot.selectedAdminSlot
@@ -429,14 +431,11 @@ export default function NewReservation() {
       <AdminSlotDetailModal
         isOpen={!!adminSlot.selectedAdminSlot}
         slot={adminSlot.selectedAdminSlot}
-        noteText={adminSlot.noteText}
-        isEditingNote={adminSlot.isEditingNote}
-        onNoteChange={adminSlot.setNoteText}
-        onStartEditNote={() => adminSlot.setIsEditingNote(true)}
-        onCancelEditNote={() => {
-          adminSlot.setIsEditingNote(false)
-          adminSlot.setNoteText(adminSlot.selectedAdminSlot?.note || '')
-        }}
+        noteText={adminSlot.noteDraft?.text ?? ''}
+        isEditingNote={!!adminSlot.noteDraft}
+        onNoteChange={adminSlot.editNote}
+        onStartEditNote={() => adminSlot.editNote(adminSlot.selectedAdminSlot?.note ?? '')}
+        onCancelEditNote={adminSlot.cancelEditNote}
         onSaveNote={handleSaveNote}
         isNoteSaving={mutations.updateNote.isPending}
         selectedUser={userSearch.selectedUser}

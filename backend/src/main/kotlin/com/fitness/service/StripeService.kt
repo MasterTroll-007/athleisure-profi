@@ -120,6 +120,7 @@ class StripeService(
                 status = "pending",
                 creditPackageId = packageId,
                 sellerId = creditPackage.trainerId,
+                purchasedPackageName = creditPackage.nameCs,
                 purchasedCredits = totalCredits
             )
         )
@@ -255,7 +256,7 @@ class StripeService(
                 amount = totalCredits,
                 type = TransactionType.PURCHASE.value,
                 stripePaymentId = sessionId,
-                note = creditPackage?.let { "Nákup: ${it.nameCs}" } ?: "Nákup kreditů"
+                note = payment.packageDisplayName(creditPackage)?.let { "Nákup: $it" } ?: "Nákup kreditů"
             )
         )
 

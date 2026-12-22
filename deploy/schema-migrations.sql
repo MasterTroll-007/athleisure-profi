@@ -293,6 +293,25 @@ ALTER TABLE stripe_payments ADD COLUMN IF NOT EXISTS stripe_fee_amount DECIMAL(1
 ALTER TABLE stripe_payments ADD COLUMN IF NOT EXISTS stripe_net_amount DECIMAL(10,2);
 -- Existing checkouts can still settle using their signed Stripe session metadata.
 ALTER TABLE stripe_payments ADD COLUMN IF NOT EXISTS purchased_credits INTEGER;
+ALTER TABLE stripe_payments ADD COLUMN IF NOT EXISTS purchased_package_name VARCHAR(255);
+
+-- Only a unique purchase note can recover the settlement name after a package rename.
+-- Count all purchases for the session before checking the generated note format.
+WITH purchases AS (
+    SELECT user_id, stripe_payment_id,
+           COUNT(*) OVER (PARTITION BY stripe_payment_id) AS purchase_count,
+           substring(note FROM '^Nákup(?: \(simulace\))?: (.+)$') AS package_name
+    FROM credit_transactions
+    WHERE type = 'purchase' AND stripe_payment_id ~ '[^[:space:]]'
+)
+UPDATE stripe_payments p
+SET purchased_package_name = t.package_name
+FROM purchases t
+WHERE p.status = 'completed' AND p.purchased_package_name IS NULL
+  AND p.stripe_session_id = t.stripe_payment_id AND p.user_id = t.user_id
+  AND t.purchase_count = 1
+  AND char_length(t.package_name) <= 255 AND t.package_name ~ '[^[:space:]]';
+
 -- Retain the checkout's seller even if the package is deleted or the buyer moves.
 ALTER TABLE stripe_payments ADD COLUMN IF NOT EXISTS seller_id UUID;
 UPDATE stripe_payments p

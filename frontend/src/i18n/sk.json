@@ -129,7 +129,7 @@
     "reservation": "Rezervácia tréningu",
     "planPurchase": "Nákup plánu",
     "refund": "Vrátenie tréningu",
-    "adminAdjustment": "Úprava adminom",
+    "admin_adjustment": "Úprava adminom",
     "noTransactions": "Žiadne transakcie"
   },
   "profile": {
@@ -270,6 +270,7 @@
     "description": "Popis",
     "creditsLabel": "Kredity",
     "priceCzk": "Cena (Kč)",
+    "minimumPackageCredits": "Balíček musí obsahovať aspoň 1 kredit.",
     "minimumPackagePrice": "Minimálna cena balíčka je 15 Kč.",
     "active": "Aktívny",
     "basicPackageForDiscount": "Základný balíček (pre výpočet zľavy)",

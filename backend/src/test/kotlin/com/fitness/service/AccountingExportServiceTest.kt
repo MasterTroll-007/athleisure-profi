@@ -162,7 +162,7 @@ class AccountingExportServiceTest {
     }
 
     @Test
-    fun `payment credits come from the purchase snapshot with a package fallback for legacy rows`() {
+    fun `payment names and credits come from checkout with a package fallback for legacy rows`() {
         val trainerId = UUID.randomUUID()
         val packageId = UUID.randomUUID()
         val editedPackage = CreditPackage(
@@ -172,22 +172,23 @@ class AccountingExportServiceTest {
             credits = 6,
             priceCzk = BigDecimal("500.00")
         )
-        fun payment(session: String, purchasedCredits: Int?, creditPackageId: UUID? = packageId) = StripePayment(
+        fun payment(session: String, purchasedCredits: Int?, name: String?, creditPackageId: UUID? = packageId) = StripePayment(
             id = UUID.randomUUID(),
             stripeSessionId = session,
             amount = BigDecimal("500.00"),
             status = "completed",
             creditPackageId = creditPackageId,
             createdAt = Instant.parse("2026-05-05T10:00:00Z"),
-            purchasedCredits = purchasedCredits
+            purchasedCredits = purchasedCredits,
+            purchasedPackageName = name
         )
 
         every { stripePaymentRepository.findByTrainerIdAndCreatedAtBetween(trainerId, any(), any()) } returns listOf(
-            payment("cs_before_edit", 10),
-            payment("cs_after_edit", 6),
-            payment("cs_legacy", null),
-            payment("cs_deleted", 25, creditPackageId = null),
-            payment("cs_unknown", null, creditPackageId = null)
+            payment("cs_before_edit", 10, "10 kreditů"),
+            payment("cs_after_edit", 6, editedPackage.nameCs),
+            payment("cs_legacy", null, null),
+            payment("cs_deleted", 25, "25 kreditů", creditPackageId = null),
+            payment("cs_unknown", null, null, creditPackageId = null)
         )
         every { creditTransactionRepository.findByTrainerIdAndCreatedAtBetween(trainerId, any(), any()) } returns emptyList()
         every { payoutRepository.findByCreatedAtStripeBetween(any(), any()) } returns emptyList()
@@ -195,10 +196,14 @@ class AccountingExportServiceTest {
 
         val report = service.buildMonthlyPackage(trainerId, YearMonth.of(2026, 5))
 
-        val csvCredits = zipEntry(report.bytes, "payments.csv").trim().lines().drop(1)
+        val csvRows = zipEntry(report.bytes, "payments.csv").trim().lines().drop(1)
             .map { it.split(",") }
-            .associate { it[12] to it[6] }
-        assertThat(csvCredits).isEqualTo(
+            .associateBy { it[12] }
+        assertThat(csvRows.mapValues { it.value[5] }).isEqualTo(
+            mapOf("cs_before_edit" to "10 kreditů", "cs_after_edit" to editedPackage.nameCs,
+                "cs_legacy" to editedPackage.nameCs, "cs_deleted" to "25 kreditů", "cs_unknown" to "")
+        )
+        assertThat(csvRows.mapValues { it.value[6] }).isEqualTo(
             mapOf("cs_before_edit" to "10", "cs_after_edit" to "6", "cs_legacy" to "6", "cs_deleted" to "25", "cs_unknown" to "")
         )
 
@@ -206,12 +211,16 @@ class AccountingExportServiceTest {
         fun cells(marker: String) = rows.single { marker in it }
             .split("</td>").dropLast(1).map { it.substringAfterLast(">") }
 
-        assertThat(cells("cs_before_edit")[4]).isEqualTo("10")
-        assertThat(cells("cs_deleted")[4]).isEqualTo("25")
-        assertThat(cells("cs_unknown")[4]).isEmpty()
+        assertThat(cells("cs_before_edit").slice(3..4)).containsExactly("10 kreditů", "10")
+        assertThat(cells("cs_after_edit").slice(3..4)).containsExactly(editedPackage.nameCs, "6")
+        assertThat(cells("cs_legacy").slice(3..4)).containsExactly(editedPackage.nameCs, "6")
+        assertThat(cells("cs_deleted").slice(3..4)).containsExactly("25 kreditů", "25")
+        assertThat(cells("cs_unknown").slice(3..4)).containsExactly("", "")
         assertThat(cells("<td>5. 5. 2026</td>")[5]).isEqualTo("47")
-        assertThat(cells("<td>Upravený balíček</td><td class=\"num\">3</td>")[2]).isEqualTo("22")
-        assertThat(cells("<td>Neznámý balíček</td>")[2]).isEqualTo("25")
+        assertThat(cells("<td>10 kreditů</td><td class=\"num\">1</td>")[2]).isEqualTo("10")
+        assertThat(cells("<td>Upravený balíček</td><td class=\"num\">2</td>")[2]).isEqualTo("12")
+        assertThat(cells("<td>25 kreditů</td><td class=\"num\">1</td>")[2]).isEqualTo("25")
+        assertThat(cells("<td>Neznámý balíček</td>")[2]).isEqualTo("0")
     }
 
     private fun zipEntry(bytes: ByteArray, name: String): String {

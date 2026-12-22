@@ -279,8 +279,8 @@ export const feedbackApi = {
 
 // Credit API
 export const creditApi = {
-  getBalance: async (): Promise<CreditBalance> => {
-    const { data } = await api.get<CreditBalance>('/credits/balance')
+  getBalance: async (signal?: AbortSignal): Promise<CreditBalance> => {
+    const { data } = await api.get<CreditBalance>('/credits/balance', { signal })
     return data
   },
 

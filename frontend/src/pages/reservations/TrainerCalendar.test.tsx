@@ -127,6 +127,52 @@ it('keeps partial groups bookable but requires choosing a confirmed participant 
   expect(update).not.toHaveBeenCalled()
 })
 
+it('shows saved notes in the same slot dialog and supports editing and clearing them', async () => {
+  const { event } = await calendar({})
+  const notes: (string | null)[] = []
+  server.use(http.patch('/api/admin/reservations/r1/note', async ({ request }) => {
+    const { note } = await request.json() as { note: string | null }
+    notes.push(note)
+    return HttpResponse.json({ id: 'r1', note })
+  }))
+  const user = userEvent.setup()
+  fireEvent.click(event)
+  const dialog = within(screen.getByRole('dialog'))
+  const addNote = 'Click to add note...'
+  await user.click(dialog.getByText(addNote))
+  await user.type(dialog.getByRole('textbox'), 'Warm up')
+  await user.click(dialog.getByRole('button', { name: 'Save' }))
+  await screen.findByText('Note saved')
+  expect(dialog.queryByRole('textbox')).not.toBeInTheDocument()
+
+  await user.click(dialog.getByText('Warm up'))
+  expect(dialog.getByRole('textbox')).toHaveValue('Warm up')
+  await user.type(dialog.getByRole('textbox'), ' first')
+  await user.click(dialog.getByRole('button', { name: 'Save' }))
+  await user.click(await dialog.findByText('Warm up first'))
+  await user.clear(dialog.getByRole('textbox'))
+  await user.click(dialog.getByRole('button', { name: 'Save' }))
+  await user.click(await dialog.findByText(addNote))
+  expect(dialog.getByRole('textbox')).toHaveValue('')
+  expect(notes).toEqual(['Warm up', 'Warm up first', null])
+})
+
+it('keeps a failed note draft editable and restores the saved note on cancel', async () => {
+  const { event } = await calendar({ note: 'Original' })
+  server.use(http.patch('/api/admin/reservations/r1/note', () => new HttpResponse(null, { status: 500 })))
+  const user = userEvent.setup()
+  fireEvent.click(event)
+  const dialog = within(screen.getByRole('dialog'))
+  await user.click(dialog.getByText('Original'))
+  await user.type(dialog.getByRole('textbox'), ' draft')
+  await user.click(dialog.getByRole('button', { name: 'Save' }))
+  await screen.findByText('Failed to save note')
+  expect(screen.queryByText('Note saved')).not.toBeInTheDocument()
+  expect(dialog.getByRole('textbox')).toHaveValue('Original draft')
+  await user.click(dialog.getByRole('button', { name: 'Cancel' }))
+  expect(dialog.getByText('Original')).toBeInTheDocument()
+})
+
 it('offers no move for a completed booking absent from the confirmed list', async () => {
   const { event } = await calendar({}, [])
   fireEvent.click(event)

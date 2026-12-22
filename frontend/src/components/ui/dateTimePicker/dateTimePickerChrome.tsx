@@ -28,6 +28,7 @@ interface PickerPositionState {
 function usePickerPosition(
   open: boolean,
   anchorRef: RefObject<HTMLElement>,
+  panelRef: RefObject<HTMLDivElement>,
   estimatedHeight: number,
   minWidth = 320
 ) {
@@ -71,9 +72,15 @@ function usePickerPosition(
         window.innerWidth - margin * 2
       )
       const left = clamp(rect.left, margin, window.innerWidth - width - margin)
-      const spaceBelow = window.innerHeight - rect.bottom - margin
-      const shouldOpenBelow = spaceBelow >= estimatedHeight || rect.top < estimatedHeight + margin
-      const top = shouldOpenBelow ? rect.bottom + 8 : Math.max(margin, rect.top - estimatedHeight - 8)
+      const gap = 8
+      const maxHeight = Math.max(0, window.innerHeight - margin * 2)
+      // offsetHeight excludes the panel's entrance transform.
+      const height = Math.min(panelRef.current?.offsetHeight || estimatedHeight, maxHeight)
+      const spaceBelow = window.innerHeight - rect.bottom - gap - margin
+      const spaceAbove = rect.top - gap - margin
+      const shouldOpenBelow = spaceBelow >= height || spaceBelow >= spaceAbove
+      const preferredTop = shouldOpenBelow ? rect.bottom + gap : rect.top - gap - height
+      const top = clamp(preferredTop, margin, window.innerHeight - margin - height)
 
       setPosition({
         ready: true,
@@ -82,24 +89,28 @@ function usePickerPosition(
           left,
           top,
           width,
-          maxHeight: Math.min(estimatedHeight, window.innerHeight - margin * 2),
+          maxHeight,
+          overflowY: 'auto',
           visibility: 'visible',
         },
       })
     }
 
     updatePosition()
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updatePosition) : null
+    if (panelRef.current) observer?.observe(panelRef.current)
     const frameId = window.requestAnimationFrame(updatePosition)
     const settleTimeoutId = window.setTimeout(updatePosition, 240)
     window.addEventListener('resize', updatePosition)
     window.addEventListener('scroll', updatePosition, true)
     return () => {
+      observer?.disconnect()
       window.cancelAnimationFrame(frameId)
       window.clearTimeout(settleTimeoutId)
       window.removeEventListener('resize', updatePosition)
       window.removeEventListener('scroll', updatePosition, true)
     }
-  }, [anchorRef, estimatedHeight, minWidth, open])
+  }, [anchorRef, panelRef, estimatedHeight, minWidth, open])
 
   return position
 }
@@ -113,7 +124,7 @@ export function PickerPanel({
   children,
 }: PickerPanelProps) {
   const [entered, setEntered] = useState(false)
-  const position = usePickerPosition(open, anchorRef, estimatedHeight, minWidth)
+  const position = usePickerPosition(open, anchorRef, panelRef, estimatedHeight, minWidth)
 
   useEffect(() => {
     if (!open) return undefined
@@ -161,7 +172,7 @@ export function PickerPanel({
         data-placement={position.placement}
         style={position.style}
         className={cn(
-          'app-dropdown-panel pointer-events-auto fixed overflow-y-auto overscroll-contain text-white',
+          'app-dropdown-panel pointer-events-auto fixed overscroll-contain text-white',
           'transition-[opacity,transform] duration-150 ease-out will-change-[opacity,transform]',
           entered && position.ready
             ? 'translate-y-0 scale-100 opacity-100'
