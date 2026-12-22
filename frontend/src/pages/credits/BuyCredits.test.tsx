@@ -35,7 +35,7 @@ it('refreshes the balance and history only after Stripe settlement', async () =>
   await waitFor(() => expect(checks).toBe(1))
   expect(useAuthStore.getState().user?.credits).toBe(0)
   expect(await screen.findByText('10', {}, { timeout: 4500 })).toBeVisible()
-  expect(await screen.findByText(i18n.t('credits.creditsAdded'))).toBeVisible()
+  await waitFor(() => expect(screen.getByText(i18n.t('credits.creditsAdded'))).toBeVisible())
   await waitFor(() => expect(historyReads).toBe(2))
   expect(checks).toBe(2)
 })
