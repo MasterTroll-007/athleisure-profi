@@ -1,4 +1,8 @@
-import type { Reservation } from '@/types/api'
+import type { Reservation, Slot } from '@/types/api'
+
+// Free slots can retain the cancelled reservation's ID and client after being locked again.
+export const hasActiveBooking = (slot: Slot) =>
+  slot.currentBookings > 0 || (slot.status === 'reserved' && Boolean(slot.reservationId || slot.assignedUserId))
 
 const pragueClock = new Intl.DateTimeFormat('en-US', {
   timeZone: 'Europe/Prague',

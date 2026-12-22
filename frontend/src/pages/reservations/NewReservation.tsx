@@ -10,7 +10,7 @@ import { useUserSearch } from '@/hooks/useUserSearch'
 import { useAdminSlotSelection } from '@/hooks/useAdminSlotSelection'
 import { useUserBooking } from '@/hooks/useUserBooking'
 import { getWeekStartForVisibleRange } from '@/utils/calendarWeek'
-import { canCancelReservation } from '@/utils/reservation'
+import { canCancelReservation, hasActiveBooking } from '@/utils/reservation'
 import {
   MobileCalendarView,
   DesktopCalendarView,
@@ -124,7 +124,8 @@ export default function NewReservation() {
   const handleSlotClick = useCallback((slot: CalendarSlot) => {
     if (isAdmin) {
       const adminSlotData = slot.data.adminSlot as Slot
-      if (adminSlotData) {
+      // A click can follow pointer-up on the dragged slot. Keep its drop target.
+      if (adminSlotData && !adminSlot.selectedAdminSlot) {
         adminSlot.selectSlot(adminSlotData)
         userSearch.reset()
       }
@@ -185,9 +186,9 @@ export default function NewReservation() {
     if (!isAdmin) return
     const adminSlotData = slot.data.adminSlot as Slot
     if (!adminSlotData) return
-    if (adminSlotData.currentBookings > 0 || adminSlotData.reservationId) {
+    if (hasActiveBooking(adminSlotData)) {
       showToast('info', t('calendar.moveBookedSlot'))
-      adminSlot.selectSlot(adminSlotData)
+      adminSlot.selectSlot(adminSlotData, { date: newDate, time: newStartTime })
       userSearch.reset()
       return
     }
@@ -315,17 +316,19 @@ export default function NewReservation() {
     const endTime = `${endH.toString().padStart(2, '0')}:${endM.toString().padStart(2, '0')}`
 
     const params: {
-      date: string
-      startTime: string
-      endTime: string
+      date?: string
+      startTime?: string
+      endTime?: string
       pricingItemIds: string[]
       locationId?: string | null
       clearLocation?: boolean
     } = {
-      date: adminSlot.editDate,
-      startTime: adminSlot.editTime,
-      endTime,
       pricingItemIds: adminSlot.editPricingItemIds,
+    }
+    if (!hasActiveBooking(current)) {
+      params.date = adminSlot.editDate
+      params.startTime = adminSlot.editTime
+      params.endTime = endTime
     }
     if (adminSlot.editLocationId) {
       params.locationId = adminSlot.editLocationId
@@ -338,17 +341,16 @@ export default function NewReservation() {
     )
   }, [adminSlot, mutations.updateSlot])
 
-  const handleRescheduleReservation = useCallback((date: string, time: string, duration: number) => {
-    const reservationId = adminSlot.selectedAdminSlot?.reservationId
-    if (!reservationId) return
-    const [h, m] = time.split(':').map(Number)
-    const total = h * 60 + m + duration
+  const handleRescheduleReservation = useCallback((reservationId: string) => {
+    if (!adminSlot.isRescheduling || !reservationId) return
+    const [h, m] = adminSlot.rescheduleTime.split(':').map(Number)
+    const total = h * 60 + m + adminSlot.rescheduleDuration
     const endTime = `${String(Math.floor(total / 60) % 24).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
     mutations.rescheduleReservation.mutate({
       id: reservationId,
       params: {
-        date,
-        startTime: time,
+        date: adminSlot.rescheduleDate,
+        startTime: adminSlot.rescheduleTime,
         endTime,
         createSlotIfMissing: true,
       },
@@ -463,6 +465,7 @@ export default function NewReservation() {
         rescheduleDate={adminSlot.rescheduleDate}
         rescheduleTime={adminSlot.rescheduleTime}
         rescheduleDuration={adminSlot.rescheduleDuration}
+        onStartReschedule={adminSlot.startReschedule}
         onCancelReschedule={adminSlot.cancelReschedule}
         onSaveReschedule={handleRescheduleReservation}
         onRescheduleDateChange={adminSlot.setRescheduleDate}

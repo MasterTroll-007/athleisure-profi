@@ -35,6 +35,7 @@ export function useAdminSlotSelection() {
   const [editPricingItemIds, setEditPricingItemIds] = useState<string[]>([])
 
   const [isRescheduling, setIsRescheduling] = useState(false)
+  const [dropTarget, setDropTarget] = useState<{ date: string; time: string }>()
   const [rescheduleDate, setRescheduleDate] = useState('')
   const [rescheduleTime, setRescheduleTime] = useState('')
   const [rescheduleDuration, setRescheduleDuration] = useState(60)
@@ -52,8 +53,9 @@ export function useAdminSlotSelection() {
   const [showTemplateModal, setShowTemplateModal] = useState(false)
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null)
 
-  const selectSlot = useCallback((slot: Slot) => {
+  const selectSlot = useCallback((slot: Slot, target?: { date: string; time: string }) => {
     setSelectedAdminSlot(slot)
+    setDropTarget(target)
     setNoteText(slot.note || '')
     setIsEditingNote(false)
     setDeductCredits(false)
@@ -94,15 +96,13 @@ export function useAdminSlotSelection() {
   }, [])
 
   const startReschedule = useCallback(() => {
-    setSelectedAdminSlot((current) => {
-      if (!current) return current
-      setRescheduleDate(current.date)
-      setRescheduleTime(current.startTime.substring(0, 5))
-      setRescheduleDuration(minutesBetween(current.startTime, current.endTime, current.durationMinutes))
-      setIsRescheduling(true)
-      return current
-    })
-  }, [])
+    if (!selectedAdminSlot) return
+    const { date, startTime, endTime, durationMinutes } = selectedAdminSlot
+    setRescheduleDate(dropTarget?.date ?? date)
+    setRescheduleTime(dropTarget?.time ?? startTime.substring(0, 5))
+    setRescheduleDuration(minutesBetween(startTime, endTime, durationMinutes))
+    setIsRescheduling(true)
+  }, [selectedAdminSlot, dropTarget])
 
   const cancelReschedule = useCallback(() => {
     setIsRescheduling(false)

@@ -12,6 +12,7 @@ import {
   expectJson,
   findSlot,
   getAdminSlots,
+  isoDate,
   loginApi,
   reservationPayload,
   type AdminSettingsDTO,
@@ -474,6 +475,56 @@ test('admin can create and cancel a client reservation with credit refund', asyn
   )
   expect(cancelled.status).toBe('cancelled')
   expect(await getBalance(request, client.accessToken)).toBe(balanceBefore)
+})
+
+test('trainer reschedules one participant from a partially booked group through the calendar', async ({ page, request }) => {
+  const admin = await loginApi(request, E2E_USERS.admin)
+  const first = await loginApi(request, E2E_USERS.client1)
+  const second = await loginApi(request, E2E_USERS.client2)
+  const { location, pricing } = await getSeedCatalog(request, admin.accessToken)
+  const date = addDays(SEEDED_WEEK_START, 3)
+  const source = await createUnlockedSlot(request, admin.accessToken, {
+    date, startTime: '13:00', durationMinutes: 75, capacity: 3,
+    note: 'E2E group move', pricingItemIds: [pricing.id], locationId: location.id,
+  })
+  const remaining = await createAdminReservationApi(request, admin.accessToken, first.user.id, source, false)
+  const moving = await createAdminReservationApi(request, admin.accessToken, second.user.id, source, false)
+
+  await uiLogin(page, E2E_USERS.admin)
+  await page.goto('/calendar')
+  await expect(page.getByTestId('admin-calendar-page')).toBeVisible()
+  await navigateToSeededWeek(page)
+  await page.locator(`[data-testid="reservation-slot"][data-slot-id="${source.id}"]`).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Přesunout rezervaci' }).click()
+  const save = dialog.getByRole('button', { name: 'Uložit' })
+  await expect(save).toBeDisabled()
+  await dialog.getByRole('radio', { name: E2E_USERS.client2 }).check()
+
+  // The 15th is unique in the date picker's six-week grid.
+  const target = new Date(`${date}T12:00:00`)
+  target.setMonth(target.getMonth() + 1, 15)
+  await dialog.getByRole('button', { name: /^Datum:/ }).click()
+  const picker = page.getByTestId('picker-panel')
+  await picker.getByRole('button', { name: 'Další' }).click()
+  await picker.getByRole('button', { name: '15', exact: true }).click()
+  const response = page.waitForResponse(r =>
+    r.url().endsWith(`/api/admin/reservations/${moving.id}/reschedule`) && r.request().method() === 'PATCH'
+  )
+  await save.click()
+  const moved = await expectJson<ReservationDTO>(await response)
+  expect(moved).toMatchObject({
+    id: moving.id, userId: second.user.id, date: isoDate(target), startTime: '13:00', endTime: '14:15', status: 'confirmed',
+  })
+  expect(moved.slotId).not.toBe(source.id)
+  await expect(dialog).toBeHidden()
+  const slots = await getAdminSlots(request, admin.accessToken, date, isoDate(target))
+  expect(slots.find(slot => slot.id === source.id)).toMatchObject({
+    status: 'unlocked', currentBookings: 1, reservationId: remaining.id,
+  })
+  expect(slots.find(slot => slot.id === moved.slotId)).toMatchObject({
+    date: isoDate(target), currentBookings: 1, reservationId: moving.id, durationMinutes: 75,
+  })
 })
 
 test('admin can reschedule a client while preserving multiple same-day reservations', async ({ request }) => {
