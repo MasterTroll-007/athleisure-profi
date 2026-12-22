@@ -50,12 +50,16 @@ mobile-app/local.properties
 *.apk
 *.aab
 
-# Screenshots
+# Local test artifacts and screenshots
 claudeScreenshot/
+/tmp-screenshots/
+/tmp-gh-artifacts/
 frontend/coverage/
 frontend/playwright-report/
 frontend/test-results/
 
-# MCP config (local)
+# Local agent settings
+/.claude/settings.local.json
+/.codex/
 .mcp.json
 stripe/

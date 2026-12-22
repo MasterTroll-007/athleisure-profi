@@ -1,46 +1,23 @@
-# E2E testy
+# End-to-end tests
 
-Playwright E2E sada testuje lokální Docker stack. Nepoužívá produkční compose, produkční databázi ani produkční platební služby.
+Run Playwright only through the [CI workflow](../.github/workflows/ci.yml) on pull requests to
+`main` and pushes to `main`. The E2E job waits for the API and web checks to pass. Use a pull
+request to exercise the suite without triggering the production deploy.
 
-## Čistý lokální běh
+## Test environment
 
-Z kořene repozitáře:
+CI builds the [local Compose stack](../docker-compose.local.yml) on an isolated runner. The
+[safety checks](../frontend/e2e/safety.ts) require CI and local URLs. Keep them enabled.
+[Global setup](../frontend/e2e/global-setup.ts) waits for `/api/health` and `/login` before applying
+[the database reset](../test-data/e2e-reset.sql). Each test resets the fixtures again. The runner
+discards its volumes at teardown.
 
-```powershell
-docker compose -f docker-compose.local.yml up -d --build
-cd frontend
-npm run test:e2e
-```
+## Coverage and failures
 
-Playwright `global-setup` počká na `http://localhost:8080/api/monitor/health`, počká na `http://localhost:3000/login` a aplikuje `test-data/e2e-reset.sql`. Každý test potom reset aplikuje znovu, aby scénáře nebyly závislé na pořadí.
-
-## Debug režim
-
-```powershell
-cd frontend
-npm run test:e2e:ui
-npm run test:e2e:debug
-```
-
-## Ruční reset E2E dat
-
-```powershell
-Get-Content -Raw test-data/e2e-reset.sql | docker compose -f docker-compose.local.yml exec -T db psql -U fitness -d fitness -v ON_ERROR_STOP=1
-```
-
-Reset je určený jen pro lokální E2E. Připraví `admin@test.com`, `test1@test.com`, `test2@test.com`, `test3@test.com`, pricing item, místo tréninku, budoucí sloty a dvě šablony.
-
-Heslo pro všechny seedované účty je `Test1234`.
-
-## Artefakty
-
-Při selhání Playwright ukládá screenshot, trace a video do standardních složek:
-
-- `frontend/test-results/`
-- `frontend/playwright-report/`
-
-Tyto složky nejsou trackované v gitu.
-
-## Platební a e-mail flow
-
-Hlavní E2E sada neblokuje na Stripe ani e-mailu. Registrace je testovaná přes UI a aktivace účtu se provádí SQL helperem. Pro plný e-mail test by bylo vhodné přidat Mailpit nebo MailHog do `docker-compose.local.yml`.
+- [Chromium](../frontend/playwright.config.ts) runs the booking, accounting and layout suites.
+  Mobile Chrome, Firefox and WebKit run focused smoke tests.
+- [Payment tests](../frontend/e2e/specs/accounting-stripe.spec.ts) simulate a purchase and send
+  signed webhook payloads to the local API. They do not charge a card.
+- On failure, open the **Playwright E2E** job and download `playwright-artifacts` from the workflow
+  run. The HTML report and test results include failure screenshots and retained videos when
+  available. Playwright records a trace on the first retry.

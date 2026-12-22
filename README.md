@@ -1,154 +1,52 @@
-# Rezervacni system Pankova
+# Athleisure Profi
 
-Webova aplikace pro fitness rezervace trenerky a jejich klientu. System resi spravu volnych terminu, klientskych rezervaci, kreditovych balicku, plateb pres Stripe, audit operaci a provozni monitoring.
+A booking system for personal training. Trainers publish available slots and manage client balances.
+Clients buy credits through Stripe Checkout, book sessions and get credits back when the cancellation
+policy allows it.
 
-## Tech stack
+The [React and TypeScript web app](frontend/) and [Android app built with Jetpack Compose](mobile-app/)
+share a [Kotlin and Spring Boot API](backend/) backed by PostgreSQL. The API decides whether a slot
+still has room, what a booking costs and how much to refund.
 
-| Cast | Technologie |
-|---|---|
-| Backend | Spring Boot 3.2, Kotlin, PostgreSQL, JWT |
-| Frontend | React 18, TypeScript, Vite, Tailwind CSS, React Query, Zustand |
-| E2E | Playwright |
-| Infrastruktura | Docker Compose, Nginx, Certbot, GitHub Actions |
-| Platby | Stripe Checkout + webhooky |
+## Run locally
 
-## Lokalni spusteni
+Install Docker with Compose. In the repository root, create a private `.env` with two entries,
+`DB_PASSWORD` and `JWT_SECRET`. Generate a separate random value for each, for example with
+`openssl rand -hex 32`. Keep the same database password while reusing the database volume.
 
-Pro lokalni vyvoj pouzivej `docker-compose.local.yml`, protoze buildi aktualni zdrojaky z disku.
-
-```bash
-docker compose -f docker-compose.local.yml up --build
-```
-
-Lokani URL:
-
-| Sluzba | URL |
-|---|---|
-| Frontend | http://localhost:3000 |
-| Backend API | http://localhost:8080/api |
-| PostgreSQL | localhost:5433 |
-
-Vychozi lokalni hodnoty patri do `.env` nebo `.env.local`. Tajne hodnoty nikdy necommitovat.
-
-## Vyvojove prikazy
-
-Backend:
-
-```bash
-cd backend
-./gradlew build
-./gradlew test
-./gradlew bootRun
-```
-
-Frontend:
-
-```bash
-cd frontend
-npm install
-npm run lint
-npm run build
-npm run test
-```
-
-E2E testy jsou zamerne povolene jen v CI/CD pipeline (`CI=true`) a jen proti lokalnimu docker-compose stacku (`localhost`). Produkcni domény jsou v Playwright konfiguraci blokovane pred prvnim requestem, protoze testy meni uzivatele, rezervace, kredity a sablony.
-
-Docker:
-
-```bash
+```sh
 docker compose -f docker-compose.local.yml up -d --build
-docker compose -f docker-compose.local.yml logs -f
-docker compose -f docker-compose.local.yml down -v
 ```
 
-## Produkcni deploy
+Open [the web app](http://localhost:3000) or check [API health](http://localhost:8080/api/health).
+PostgreSQL listens on `localhost:5433`. On first startup, [the local seed](seed.local.sql) loads
+sample data. Local Compose enables simulated payments by default. Leave live Stripe keys out.
 
-Produkce bezi z `main` vetve pres GitHub Actions workflow `Deploy`.
+Stop the stack and keep the data with `docker compose -f docker-compose.local.yml down`.
 
-Deploy pipeline:
+## Checks
 
-1. Build backend a frontend Docker images.
-2. Push images na Docker Hub jako `latest` a jako tag s SHA commitu.
-3. Spusti Trivy security scan.
-4. Pres SSH zkopiruje `docker-compose.yml`, `nginx/`, `deploy/` a `init.sql` na server.
-5. Na serveru vytvori pre-deploy DB backup.
-6. Aplikuje `deploy/schema-migrations.sql`.
-7. Stahne nove images a restartuje stack.
+| Component | Working directory | Command |
+| --- | --- | --- |
+| API · JDK 17 and Docker | [backend](backend/) | `./gradlew test` |
+| Web · Node.js 20 | [frontend](frontend/) | `npm ci && npm run lint && npm test && npm run build` |
+| Android · JDK 17 and Android SDK | [mobile-app](mobile-app/) | `./gradlew :app:testDebugUnitTest :app:assembleDebug` |
 
-Produkce:
+On Windows, use `.\gradlew.bat` for Gradle. Check the API test report for skipped integration tests
+if Docker is unavailable. [Playwright runs in CI](docs/e2e.md) because it resets the database.
 
-| Cast | Hodnota |
-|---|---|
-| URL | https://rezervace-pankova.online |
-| Compose file | `docker-compose.yml` |
-| App directory na serveru | `~/fitness-app` |
-| DB backups | `~/fitness-app/backups/postgres` |
+## AI-assisted development
 
-## Nutne secrets
+[AGENTS.md](AGENTS.md) defines review and licensing rules for the API, web and Android.
+[CLAUDE.md](CLAUDE.md) imports the same instructions. Give the agent a business rule and a
+failing example, then review the diff and the test assertions together.
 
-GitHub Actions secrets:
+**One payment should credit the client once.** Stripe can deliver the same event twice. A test
+that only checks for HTTP 200 would pass even if the second delivery doubled the credits.
+[StripeService](backend/src/main/kotlin/com/fitness/service/StripeService.kt) locks the payment
+and checks its status. The [webhook test](frontend/e2e/specs/accounting-stripe.spec.ts#L140-L210)
+verifies that an invalid signature leaves the balance unchanged, then sends the same valid event
+twice and checks for one balance increase and one purchase entry.
 
-| Secret | Ucel |
-|---|---|
-| `DOCKERHUB_USERNAME` | Docker Hub login |
-| `DOCKERHUB_TOKEN` | Docker Hub token |
-| `SERVER_HOST` | Produkcni server |
-| `SERVER_USER` | SSH uzivatel |
-| `SERVER_SSH_KEY` | SSH private key pro deploy |
-| `STRIPE_SECRET_KEY` | Stripe secret key |
-| `STRIPE_PUBLISHABLE_KEY` | Stripe publishable key |
-| `STRIPE_WEBHOOK_SECRET` | Stripe webhook signing secret |
-
-Server `.env` musi obsahovat minimalne:
-
-| Promenna | Poznamka |
-|---|---|
-| `DB_PASSWORD` | Heslo PostgreSQL |
-| `JWT_SECRET` | Silny nahodny secret pro JWT |
-| `MONITOR_PASSWORD` | Heslo pro monitor endpointy |
-| `SMTP_USER` / `SMTP_PASSWORD` | Odesilani emailu |
-| `APP_BASE_URL` | `https://rezervace-pankova.online` |
-
-## Zalohy databaze
-
-Produkce obsahuje kontejner `db-backup`.
-
-| Nastaveni | Hodnota |
-|---|---|
-| Interval | kazdych 6 hodin |
-| Retence | 7 dni |
-| Format | PostgreSQL custom dump (`.dump`) |
-| Umisteni | `~/fitness-app/backups/postgres` |
-
-Rucni pre-deploy backup dela i deploy workflow pred migracemi.
-
-Restore priklad:
-
-```bash
-cd ~/fitness-app
-docker compose stop backend frontend nginx
-docker compose exec -T db pg_restore -U fitness -d fitness --clean --if-exists --no-owner --no-acl < backups/postgres/backup-file.dump
-docker compose up -d
-```
-
-## Overeni po deployi
-
-```bash
-docker compose ps
-docker compose logs --tail=200 backend
-curl -fsS https://rezervace-pankova.online/api/health
-```
-
-V GitHub Actions musi byt pro posledni commit uspesne:
-
-| Workflow | Ocekavani |
-|---|---|
-| CI | success |
-| Deploy | success |
-
-## Poznamky k provozu
-
-- Stripe webhook na produkci musi posilat udalost `checkout.session.completed`.
-- Testovaci Stripe klice patri pouze do lokalniho prostredi.
-- Produkcni Stripe klice patri pouze do GitHub Secrets/server env.
-- `tmp-screenshots/` a lokalni logy jsou vyvojove artefakty a necommituji se.
+See the [release checklist](docs/release-checklist.md) and [deployment guide](docs/deployment.md)
+for production prerequisites, migrations and backups.
